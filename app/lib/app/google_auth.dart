@@ -11,15 +11,17 @@ import 'account.dart';
 /// by the server either (it checks ID tokens against Google's public keys).
 ///   GOOGLE_SERVER_CLIENT_ID: the web client. ID tokens are issued for it on Android and iOS, and
 ///     the server accepts it as the audience (GOOGLE_CLIENT_IDS in server/aws/deploy.env).
-///   GOOGLE_IOS_CLIENT_ID: the iOS client (bundle com.vinylo.ios); iOS also needs its reversed ID
-///     as GOOGLE_REVERSED_CLIENT_ID in ios/Flutter/Secrets.xcconfig.
+///   GOOGLE_IOS_CLIENT_ID: the iOS client (bundle com.vinylo.ios). Its reversed ID is the URL scheme
+///     Google returns to (GOOGLE_REVERSED_CLIENT_ID in ios/Flutter/Debug.xcconfig and
+///     Release.xcconfig; Secrets.xcconfig can override it).
 /// Android needs no ID in the app: an Android client for com.vinylo.app with the signing
 /// certificates' SHA-1 must exist in the same project. Either can be overridden with --dart-define.
 /// Without a client ID the sign-in row is not shown, so no control pretends to work.
 class GoogleAuth {
   static const webClientId = '280632397596-q4bf88oek80kpst2843t6qgrf9cf59sf.apps.googleusercontent.com';
   static const serverClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID', defaultValue: webClientId);
-  static const iosClientId = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
+  static const iosClient = '280632397596-ch4bhu90qugcfamejg5fos3s075v9fjh.apps.googleusercontent.com';
+  static const iosClientId = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID', defaultValue: iosClient);
 
   /// Tests override this; null means "decide from the platform and the client IDs".
   static bool? debugSupported;

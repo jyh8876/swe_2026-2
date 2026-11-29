@@ -55,6 +55,12 @@ void main() {
     test('the Google web client is built in; the server stays off in tests', () {
       expect(GoogleAuth.serverClientId, GoogleAuth.webClientId);
       expect(GoogleAuth.serverClientId, endsWith('.apps.googleusercontent.com'));
+      expect(GoogleAuth.iosClientId, GoogleAuth.iosClient);
+      // The iOS URL scheme must be the iOS client's reversed ID, or Google cannot return to the app.
+      final reversed = 'com.googleusercontent.apps.${GoogleAuth.iosClient.split('.apps.').first}';
+      for (final f in ['ios/Flutter/Debug.xcconfig', 'ios/Flutter/Release.xcconfig']) {
+        expect(File(f).readAsStringSync(), contains('GOOGLE_REVERSED_CLIENT_ID = $reversed'), reason: f);
+      }
       expect(AccountApi.baseUrl, isEmpty);
       expect(AccountApi().isConfigured, isFalse);
     });
