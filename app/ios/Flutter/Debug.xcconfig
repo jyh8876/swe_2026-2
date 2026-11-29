@@ -1,4 +1,4 @@
 #include "Generated.xcconfig"
-// Default; override in Secrets.xcconfig (gitignored) with the iOS client's reversed ID.
-GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.unset
+// The iOS OAuth client's reversed ID (Google sign-in returns to this URL scheme); Secrets.xcconfig can override it.
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.280632397596-ch4bhu90qugcfamejg5fos3s075v9fjh
 #include? "Secrets.xcconfig"
