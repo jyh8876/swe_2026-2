@@ -78,12 +78,10 @@ class _LibraryViewState extends State<LibraryView> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
               child: Row(children: [
-                // C방식 of the layout survey: the layout is picked here instead of in My page.
-                if (model.settings.layoutControl == LayoutControl.home)
-                  _LayoutPicker(
-                    value: model.settings.libraryLayout,
-                    onChanged: (v) => model.updateSettings((x) => x.libraryLayout = v),
-                  ),
+                _LayoutPicker(
+                  value: model.settings.libraryLayout,
+                  onChanged: (v) => model.updateSettings((x) => x.libraryLayout = v),
+                ),
                 const Spacer(),
                 _AddPill(onTap: () => model.openAdd()),
               ]),
@@ -108,7 +106,7 @@ class _LibraryViewState extends State<LibraryView> {
 }
 
 /// One round button showing the current layout; tapping it unfolds the four layouts, and picking
-/// one folds it again (C방식: saves room next to "노래 추가" compared with four buttons in a row).
+/// one folds it again (#15: saves room next to "노래 추가" compared with four buttons in a row).
 class _LayoutPicker extends StatefulWidget {
   final LibraryLayout value;
   final ValueChanged<LibraryLayout> onChanged;
@@ -122,10 +120,10 @@ class _LayoutPickerState extends State<_LayoutPicker> {
   bool open = false;
 
   static const _items = [
+    (LibraryLayout.stack, Icons.layers_outlined, '겹쳐서 보기'),
     (LibraryLayout.carousel, Icons.view_carousel_outlined, '앨범 슬라이드로 보기'),
     (LibraryLayout.grid, Icons.grid_view_outlined, '격자로 보기'),
     (LibraryLayout.list, Icons.view_list_outlined, '리스트로 보기'),
-    (LibraryLayout.stack, Icons.layers_outlined, '겹쳐서 보기'),
   ];
 
   @override

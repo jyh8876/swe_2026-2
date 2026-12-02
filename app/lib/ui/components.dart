@@ -702,3 +702,24 @@ class _PressableState extends State<Pressable> {
         ),
       );
 }
+
+/// What using a Gemini key means, shown where the key is entered (it replaced the pop-up before
+/// the first translation, feedback 11/22 #20).
+class CloudNotice extends StatelessWidget {
+  const CloudNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.theme;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.info_outline_rounded, size: 14, color: t.textTertiary)),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          tr('번역할 때 가사가 Gemini API로 전송되고, 사용량은 내 API 계정에 청구돼요. 노래 한 곡에 약 \$0.01 미만이에요.'),
+          style: TextStyle(fontSize: 12, height: 1.4, color: t.textTertiary),
+        ),
+      ),
+    ]);
+  }
+}

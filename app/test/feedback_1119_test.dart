@@ -16,6 +16,7 @@ void main() {
         collection: snap,
         settings: AppSettings()
           ..hasOnboarded = true
+          ..addFlow = AddFlow.form
           ..showReading = reading,
         prefs: await SharedPreferences.getInstance(),
         baseDir: Directory.systemTemp.createTempSync());

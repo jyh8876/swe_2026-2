@@ -10,15 +10,15 @@ import '../app/theme.dart';
 import '../core/lyrics.dart';
 import '../core/models.dart';
 import '../core/playback.dart';
-import '../core/recommend.dart';
+import '../core/song_search.dart';
 import 'components.dart';
-import 'lyrics_browser.dart';
 import 'covers.dart';
 import 'library.dart';
 import 'spotify_library.dart';
 
-/// FG-02 Song search. The app fetches no lyrics: the main action opens a web search for the
-/// song's LRC ("artist title .lrc") and the add screen, where the copied lyrics are pasted.
+/// FG-02 Song search (노래 추가 방식 New). Songs with a page on LRCLIB come first, iTunes results
+/// below. Picking one opens the add screen with its title and artist; its "가사 검색" leads to the
+/// LRCLIB page or the web search, where the user takes the lyrics. The app fetches no lyrics.
 class SearchView extends StatefulWidget {
   final String initialQuery;
   final TrackKey? hint;
@@ -32,8 +32,10 @@ enum _SearchTab { search, spotify }
 class _SearchViewState extends State<SearchView> {
   late final _query = TextEditingController(text: widget.initialQuery);
 
-  /// Local matches only (the demo song in demo mode); the shipped app has none.
-  List<LyricsCandidate> results = [];
+  /// The demo song in demo mode; the shipped app has none.
+  List<LyricsCandidate> demo = [];
+  SongResults? results;
+  bool searching = false;
   _SearchTab tab = _SearchTab.search;
   Timer? _debounce;
   int _generation = 0;
@@ -56,24 +58,35 @@ class _SearchViewState extends State<SearchView> {
   void _onQueryChanged() {
     if (_query.text == _last) return;
     _last = _query.text;
-    setState(() {});
-    _schedule();
+    setState(_schedule);
   }
 
   void _schedule() {
     _debounce?.cancel();
+    _generation++;
+    final empty = _query.text.trim().isEmpty;
+    searching = !empty;
+    if (empty) results = null;
     // Debounce typing.
-    _debounce = Timer(const Duration(milliseconds: 600), _search);
+    if (!empty) _debounce = Timer(const Duration(milliseconds: 500), _search);
   }
 
   Future<void> _search() async {
+    _debounce?.cancel();
     final q = _query.text.trim();
+    if (q.isEmpty) return;
     final gen = ++_generation;
-    final found = q.isEmpty
-        ? <LyricsCandidate>[]
-        : await context.readModel.lyricsProvider.search(q);
+    final model = context.readModel;
+    if (!searching) setState(() => searching = true);
+    final local = await model.lyricsProvider.search(q);
+    // Both services are awaited, so nothing moves under the finger when the slower one answers.
+    final found = await model.songSearch.search(q, duration: _hintForQuery?.duration);
     if (!mounted || gen != _generation) return;
-    setState(() => results = SearchResults.dedupe(found));
+    setState(() {
+      demo = local;
+      results = found;
+      searching = false;
+    });
   }
 
   /// The known track (recommendation, now playing) when the query is still the one it came with.
@@ -84,26 +97,24 @@ class _SearchViewState extends State<SearchView> {
         : null;
   }
 
-  /// Opens the in-app browser on the LRC search, then the add screen with what was taken there.
-  Future<void> _searchWeb() async {
-    final q = _query.text.trim();
-    if (q.isEmpty) return;
-    final hint = _hintForQuery;
-    final draft = AddSongDraft()
-      ..title = hint?.title ?? q
-      ..artist = hint == null ? '' : TrackNormalizer.primaryArtist(hint.artist)
-      ..album = hint?.album
-      ..duration = hint?.duration;
+  void _select(SongHit h) {
     final model = context.readModel;
-    draft.lyrics =
-        (await openLyricsBrowser(
-          context,
-          title: draft.title,
-          artist: draft.artist,
-        ))?.trim() ??
-        '';
-    if (!mounted) return;
-    model.push(AddRoute(draft));
+    final existing = model.collection.existingSong(h.trackKey);
+    if (existing != null) {
+      model.push(PlayerRoute(existing.id));
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    model.push(AddRoute(AddSongDraft.forTrack(h.trackKey)
+      ..coverURL = h.artworkURL
+      ..setLyricsPage(h.lyricsPage)));
+  }
+
+  /// "직접 입력하기": empty, or the known track's names.
+  void _manual() {
+    final hint = _hintForQuery;
+    FocusScope.of(context).unfocus();
+    context.readModel.push(AddRoute(hint == null ? AddSongDraft() : AddSongDraft.forTrack(hint)));
   }
 
   void _setQuery(String q) {
@@ -150,7 +161,7 @@ class _SearchViewState extends State<SearchView> {
                   autocorrect: false,
                   autofocus: widget.initialQuery.isEmpty,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _searchWeb(),
+                  onSubmitted: (_) => _search(),
                   style: TextStyle(color: t.textPrimary),
                   decoration: InputDecoration(
                     border: InputBorder.none,
@@ -189,9 +200,9 @@ class _SearchViewState extends State<SearchView> {
                   ),
                   const SizedBox(height: 10),
                   SecondaryButton(
-                    tr('직접 추가하기'),
-                    icon: Icons.add,
-                    onPressed: () => model.push(AddRoute(AddSongDraft())),
+                    tr('직접 입력하기'),
+                    icon: Icons.edit_outlined,
+                    onPressed: _manual,
                   ),
                 ],
               ),
@@ -241,37 +252,50 @@ class _SearchViewState extends State<SearchView> {
         ),
       );
     }
+    final r = results;
+    if (searching || r == null) return const Center(child: CircularProgressIndicator());
+    if (r.isEmpty && demo.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              r.failed ? tr('검색하지 못했어요. 인터넷 연결을 확인해 주세요.') : tr('검색 결과가 없어요.\n영어 제목으로 검색하거나 직접 입력해 주세요.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, height: 1.5, color: context.theme.textSecondary),
+            ),
+            if (r.failed) TextButton(onPressed: _search, child: Text(tr('다시 시도'))),
+          ]),
+        ),
+      );
+    }
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.symmetric(vertical: 8),
-      children: [_webSearchRow(), for (final c in results) _resultRow(c)],
+      children: [
+        for (final c in demo) _demoRow(c),
+        for (final h in r.withLyrics) _hitRow(h),
+        for (final h in r.others) _hitRow(h),
+      ],
     );
   }
 
   /// The user's Spotify playlists, saved albums and liked songs, with cover art.
   Widget _spotifyPlaylists() => const SpotifyLibraryPanel();
 
-  /// The main action: "artist title .lrc" on the web.
-  Widget _webSearchRow() {
+  Widget _hitRow(SongHit h) {
     final t = context.theme;
-    final hint = _hintForQuery;
-    final q = LyricsWebSearch.query(
-      title: hint?.title ?? _query.text,
-      artist: hint?.artist ?? '',
-    );
+    final owned = context.model.collection.existingSong(h.trackKey) != null;
     return InkWell(
-      onTap: _searchWeb,
+      onTap: () => _select(h),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(
           children: [
-            Container(
+            SizedBox(
               width: 48,
               height: 48,
-              decoration: BoxDecoration(
-                color: t.surface,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Icon(Icons.travel_explore, color: t.textPrimary),
+              child: SpotifyArt(url: h.artworkURL, seed: '${h.artist}—${h.title}'),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -279,16 +303,14 @@ class _SearchViewState extends State<SearchView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    tr('인터넷에서 가사 찾기'),
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: t.textPrimary,
-                    ),
+                    h.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, color: t.textPrimary),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    q,
+                    h.duration == null ? h.artist : '${h.artist} · ${h.duration!.mmss}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: t.textSecondary),
@@ -296,18 +318,34 @@ class _SearchViewState extends State<SearchView> {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Icon(Icons.chevron_right, size: 20, color: t.textTertiary),
+            if (owned || h.lrclibID != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: owned ? t.surface : t.brand.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  owned ? tr('추가됨') : tr('가사 있음'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: owned ? t.textTertiary : t.brandInk,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _resultRow(LyricsCandidate c) {
+  Widget _demoRow(LyricsCandidate c) {
     final t = context.theme;
     return InkWell(
-      onTap: () => _select(c),
+      onTap: () => _selectDemo(c),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(
@@ -349,7 +387,7 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  void _select(LyricsCandidate c) {
+  void _selectDemo(LyricsCandidate c) {
     final model = context.readModel;
     final existing = model.collection.existingSong(c.trackKey);
     if (existing != null) {

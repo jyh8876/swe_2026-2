@@ -644,10 +644,11 @@ class MusicApp {
   static Future<void> call(String method, [Map<String, Object?>? args]) =>
       _channel.invokeMethod(method, args);
 
-  /// The playing track's album art as JPEG, or null.
-  static Future<Uint8List?> artwork() async {
+  /// The playing track's album art as JPEG, or null. With [title], null also when another track
+  /// has started in the meantime.
+  static Future<Uint8List?> artwork({String? title}) async {
     try {
-      return await _channel.invokeMethod<Uint8List>('artwork');
+      return await _channel.invokeMethod<Uint8List>('artwork', {'title': title});
     } catch (_) {
       return null;
     }

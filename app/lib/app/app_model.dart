@@ -16,6 +16,7 @@ import '../core/models.dart';
 import '../core/playback.dart';
 import '../core/quiz.dart';
 import '../core/recommend.dart';
+import '../core/song_search.dart';
 import 'account.dart';
 import 'google_auth.dart';
 import 'i18n.dart';
@@ -87,6 +88,20 @@ class AddSongDraft {
   /// Album art from Spotify, downloaded by the add screen as the cover.
   String? coverURL;
 
+  /// The lyrics page found by the song search (LRCLIB). "가사 검색" opens it while the title and
+  /// artist are still the ones it was found for; otherwise it searches the web.
+  Uri? lyricsPage;
+  String _pageTitle = '', _pageArtist = '';
+
+  void setLyricsPage(Uri? page) {
+    lyricsPage = page;
+    _pageTitle = title.trim();
+    _pageArtist = artist.trim();
+  }
+
+  Uri? lyricsPageFor(String title, String artist) =>
+      title.trim() == _pageTitle && artist.trim() == _pageArtist ? lyricsPage : null;
+
   /// The Spotify track this song came from, so playback links to it exactly.
   String? spotifyTrackID;
 
@@ -125,10 +140,19 @@ class AppSettings {
   bool showTranslation = true;
 
   /// 발음 above each original line, when the translation has one.
-  bool showReading = true;
+  bool showReading = false;
 
-  /// One-time notice before the first cloud translation (SIR-3).
-  bool cloudNoticeAccepted = false;
+  /// The player's repeat button: at the end of the song it starts over instead of stopping.
+  bool repeatSong = false;
+
+  /// How "노래 추가" works (My page → 노래 추가 방식).
+  AddFlow addFlow = AddFlow.search;
+
+  /// Which set of defaults these settings were saved with; see [defaultsNow].
+  int defaults = defaultsNow;
+
+  /// 1 (0.18.5): 발음 off and the stack home are the new defaults, also for people updating.
+  static const defaultsNow = 1;
   Set<SourceID> connectedSources = {};
 
   /// The signed-in account, Google or Apple (profile only; null when signed out).
@@ -144,10 +168,7 @@ class AppSettings {
   // Look (My page → 테마). Figma dark grey by default.
   ThemeBase themeBase = ThemeBase.light;
   AccentColor accent = AccentColor.mint;
-  LibraryLayout libraryLayout = LibraryLayout.carousel;
-
-  /// Where the layout is chosen, for the layout survey (My page → 보기 방식).
-  LayoutControl layoutControl = LayoutControl.myPage;
+  LibraryLayout libraryLayout = LibraryLayout.stack;
 
   EngineConfig get engineConfig => EngineConfig(
       vinyloURL: vinyloURL, vinyloModel: vinyloModel, gatewayURL: gatewayURL, gatewayModel: gatewayModel, claudeModel: claudeModel);
@@ -163,7 +184,9 @@ class AppSettings {
         'uiLanguage': uiLanguage,
         'showTranslation': showTranslation,
         'showReading': showReading,
-        'cloudNoticeAccepted': cloudNoticeAccepted,
+        'repeatSong': repeatSong,
+        'addFlow': addFlow.name,
+        'defaults': defaults,
         'connectedSources': connectedSources.map((s) => s.name).toList(),
         'account': account?.toJson(),
         'vinyloURL': vinyloURL,
@@ -174,7 +197,6 @@ class AppSettings {
         'themeBase': themeBase.name,
         'accent': accent.name,
         'libraryLayout': libraryLayout.name,
-        'layoutControl': layoutControl.name,
       };
 
   static AppSettings fromJson(Map j) {
@@ -187,8 +209,11 @@ class AppSettings {
     s.targetLanguage = j['targetLanguage'] as String? ?? Language.korean.code;
     s.uiLanguage = j['uiLanguage'] as String? ?? Language.korean.code;
     s.showTranslation = j['showTranslation'] != false;
-    s.showReading = j['showReading'] != false;
-    s.cloudNoticeAccepted = j['cloudNoticeAccepted'] == true;
+    s.showReading = j['showReading'] == true;
+    s.repeatSong = j['repeatSong'] == true;
+    s.addFlow = AddFlow.values.firstWhere((e) => e.name == j['addFlow'], orElse: () => AddFlow.search);
+    // Nothing saved yet (a new install) has nothing to migrate.
+    s.defaults = (j['defaults'] as num?)?.toInt() ?? (j.isEmpty ? defaultsNow : 0);
     s.connectedSources = ((j['connectedSources'] as List?) ?? const [])
         .map((n) => SourceID.values.where((s) => s.name == n).firstOrNull)
         .whereType<SourceID>()
@@ -202,31 +227,22 @@ class AppSettings {
     s.claudeModel = j['claudeModel'] as String? ?? ClaudeEngine.defaultModel;
     s.themeBase = ThemeBase.values.firstWhere((e) => e.name == j['themeBase'], orElse: () => ThemeBase.light);
     s.accent = AccentColor.values.firstWhere((e) => e.name == j['accent'], orElse: () => AccentColor.mint);
-    s.libraryLayout = LibraryLayout.values.firstWhere((e) => e.name == j['libraryLayout'], orElse: () => LibraryLayout.carousel);
-    s.layoutControl = LayoutControl.values.firstWhere((e) => e.name == j['layoutControl'], orElse: () => LayoutControl.myPage);
+    s.libraryLayout = LibraryLayout.values.firstWhere((e) => e.name == j['libraryLayout'], orElse: () => LibraryLayout.stack);
     return s;
   }
 }
 
-/// How the home shows the collection (My page → 보기 방식). Album slide is the default.
-enum LibraryLayout {
-  carousel('슬라이드'),
-  stack('겹쳐서'),
-  grid('격자'),
-  list('리스트');
+/// How the home shows the collection, in the order of the folding button next to "노래 추가".
+/// The stack is the default.
+enum LibraryLayout { stack, carousel, grid, list }
+
+/// How "노래 추가" works: [form] opens the add screen at once; [search] starts with the song search.
+enum AddFlow {
+  form('Old'),
+  search('New');
 
   final String label;
-  const LibraryLayout(this.label);
-}
-
-/// Where the home layout is chosen, two variants for the layout survey (#15): B picks it in
-/// My page, C with one folding button next to "노래 추가" on the home.
-enum LayoutControl {
-  myPage('B방식'),
-  home('C방식');
-
-  final String label;
-  const LayoutControl(this.label);
+  const AddFlow(this.label);
 }
 
 /// Bottom tabs (Notion "홈화면 하단 바"): library, quiz, saved phrases, my page.
@@ -275,6 +291,9 @@ class AppModel extends ChangeNotifier {
   late final SpotifyAuth spotifyAuth = SpotifyAuth(secureStore);
   late final SpotifyLibrary spotifyLibrary = SpotifyLibrary(spotifyAuth);
   late final WebArtwork webArtwork = WebArtwork();
+
+  /// Song names for "노래 추가"; tests replace it.
+  SongSearch songSearch = SongSearch();
 
   AppModel._({
     required this.repository,
@@ -362,11 +381,28 @@ class AppModel extends ChangeNotifier {
       shelves: shelves,
       baseDir: base,
     )
+      .._applyNewDefaults()
       ..listenForLinks()
       ..refreshSourceConnection()
       ..fillCovers()
       ..resumeServerSync();
   }
+
+  /// Moves settings saved by an older version to the current defaults, once.
+  void _applyNewDefaults() {
+    if (settings.defaults >= AppSettings.defaultsNow) return;
+    for (final song in [...collection.songs]) {
+      if (song.showReading != null) _mutate((s) => s.updateSong(song.id, (x) => x.showReading = false));
+    }
+    flushSave();
+    updateSettings((s) => s
+      ..showReading = false
+      ..libraryLayout = LibraryLayout.stack
+      ..defaults = AppSettings.defaultsNow);
+  }
+
+  @visibleForTesting
+  void debugApplyNewDefaults() => _applyNewDefaults();
 
   // ── Persistence ──
 
@@ -414,11 +450,20 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "+ 노래 추가": straight to the add screen (no search step), pre-filled when the track is
-  /// known. A song already in the collection opens its LP instead. [replace] starts a new path.
+  /// "+ 노래 추가": the song search, or straight to the add screen in the old flow, pre-filled when
+  /// the track is known. A song already in the collection opens its LP. [replace] starts a new path.
   void openAdd([TrackKey? track, bool replace = false]) {
     final existing = track == null ? null : collection.existingSong(track);
-    final r = existing != null ? PlayerRoute(existing.id) : AddRoute(track == null ? AddSongDraft() : AddSongDraft.forTrack(track));
+    final Route r;
+    if (existing != null) {
+      r = PlayerRoute(existing.id);
+    } else if (settings.addFlow == AddFlow.search) {
+      r = track == null
+          ? const SearchRoute()
+          : SearchRoute('${TrackNormalizer.cleanTitle(track.title)} ${TrackNormalizer.primaryArtist(track.artist)}'.trim(), track);
+    } else {
+      r = AddRoute(track == null ? AddSongDraft() : AddSongDraft.forTrack(track));
+    }
     replace ? setPath([r]) : push(r);
   }
 
@@ -453,7 +498,8 @@ class AppModel extends ChangeNotifier {
     switch (screen) {
       case 'search':
         selectedTab = AppTab.library;
-        libraryPath = [AddRoute(AddSongDraft()..title = uri.queryParameters['q'] ?? '')];
+        final q = uri.queryParameters['q'] ?? '';
+        libraryPath = [settings.addFlow == AddFlow.search ? SearchRoute(q) : AddRoute(AddSongDraft()..title = q)];
       case 'add':
         selectedTab = AppTab.library;
         libraryPath = [AddRoute(AddSongDraft())];
@@ -1065,6 +1111,43 @@ class AppModel extends ChangeNotifier {
     playing ? source?.pause() : source?.play();
   }
 
+  // ── End of the song (feedback 11/22 #8) ──
+
+  /// How long before the end the song is caught, so the music app does not move on to its next track.
+  static const endMargin = 1.2;
+  DateTime? _endCaught;
+
+  /// Called by the player on screen. Just before [song] ends it goes back to the start: it plays
+  /// again with the repeat button on, otherwise it stops there. Needs a music app that reports the
+  /// song's length and can seek. Returns whether the end was caught.
+  bool catchSongEnd(Song song) {
+    final s = source, snap = nowPlaying;
+    if (s == null || snap == null || !snap.isPlaying || !isNowPlaying(song) || _supersededBy(song)) return false;
+    if (!s.capabilities.contains(SourceCapability.seek)) return false;
+    final length = snap.track.duration;
+    if (length == null || length < 10) return false;
+    final position = (SyncEngine()..update(snap)).position();
+    if (position == null || position < length - endMargin) return false;
+    // The music app takes a moment to report the new position.
+    final now = DateTime.now();
+    if (_endCaught != null && now.difference(_endCaught!) < const Duration(seconds: 4)) return false;
+    _endCaught = now;
+    final repeat = settings.repeatSong;
+    _seek = _SeekOverride(song.id, 0, now, repeat);
+    notifyListeners();
+    unawaited(_restart(s, play: repeat));
+    return true;
+  }
+
+  Future<void> _restart(NowPlayingSource s, {required bool play}) async {
+    try {
+      if (!play) await s.pause();
+      await s.seek(0);
+    } catch (_) {
+      // The music app went away.
+    }
+  }
+
   late final Map<String, String> _spotifyIDs = () {
     try {
       return Map<String, String>.from(jsonDecode(prefs.getString(_spotifyIDsKey) ?? '{}') as Map);
@@ -1297,16 +1380,31 @@ class AppModel extends ChangeNotifier {
     await attachSpotify();
   }
 
-  final Set<String> _artTried = {};
+  final _artTries = <String, int>{};
+  final _artBusy = <String>{};
 
-  /// Saves the music app's album art for a collection song that has no cover yet.
+  /// Saves the music app's album art for a collection song that has no cover yet. The art can come
+  /// a moment after the song, so a miss is tried again on the next reports.
   Future<void> _artFromMusicApp(PlaybackSnapshot snap) async {
     final song = TrackMatcher.match(snap.track, collection.songs);
-    if (song == null || song.coverPath != null || !_artTried.add(song.id)) return;
-    final bytes = await MusicApp.artwork();
+    if (song == null || song.coverPath != null || _artBusy.contains(song.id)) return;
+    final tries = _artTries[song.id] ?? 0;
+    if (tries >= 5) return;
+    _artTries[song.id] = tries + 1;
+    _artBusy.add(song.id);
+    final bytes = await MusicApp.artwork(title: snap.track.title);
+    _artBusy.remove(song.id);
     if (bytes == null || collection.song(song.id)?.coverPath != null) return;
     final name = CoverStore.saveBytes(bytes, song.id, ext: 'jpg');
     if (name != null) _mutate((s) => s.updateSong(song.id, (x) => x.coverPath = name));
+  }
+
+  /// The cover Apple Music shows for the song being added, when that song is the one playing.
+  Future<Uint8List?> playingCoverFor(TrackKey track) async {
+    final snap = nowPlaying;
+    if (snap == null || activeSourceID != SourceID.musicApp || !TrackMatcher.matches(snap.track, track)) return null;
+    if (snap.appPackage != 'com.apple.android.music' && snap.appName != 'Apple Music') return null;
+    return MusicApp.artwork(title: snap.track.title);
   }
 
   // ── Covers chosen while translating (Notion "LLM이 번역하는 동안") ──

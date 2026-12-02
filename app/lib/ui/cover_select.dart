@@ -12,6 +12,7 @@ import '../app/platform_services.dart';
 import '../app/spotify_library.dart';
 import '../app/theme.dart';
 import '../app/web_artwork.dart';
+import '../core/models.dart';
 import 'add_song.dart';
 import 'components.dart';
 import 'covers.dart';
@@ -69,7 +70,14 @@ class _CoverSelectViewState extends State<CoverSelectView> {
       if (hook != null) {
         path = await hook(draft);
       } else {
-        final url = draft.coverURL ?? await WebArtwork().find(draft.title, draft.artist);
+        final key = TrackKey(title: draft.title, artist: draft.artist, duration: draft.duration);
+        final playing = await context.readModel.playingCoverFor(key);
+        if (playing != null) {
+          final f = File('${(await getTemporaryDirectory()).path}/playing-${DateTime.now().millisecondsSinceEpoch}.jpg');
+          await f.writeAsBytes(playing);
+          path = f.path;
+        }
+        final url = path != null ? null : draft.coverURL ?? await WebArtwork().find(draft.title, draft.artist);
         if (url != null) path = (await SpotifyLibrary.downloadToTemp(url, await getTemporaryDirectory()))?.path;
       }
     } catch (_) {

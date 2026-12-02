@@ -22,23 +22,26 @@ import 'lyrics_import_guide_graphic.dart';
 /// Toolbar like KakaoTalk's in-app browser (feedback 11/22 #14): back, forward, reload and "open in
 /// the browser" along the bottom. The last one is the way out when a site's bot check (Cloudflare on
 /// Lyricsify) does not pass inside a web view (#3): the user copies there and pastes on return.
-Future<String?> openLyricsBrowser(BuildContext context, {required String title, String artist = ''}) {
+///
+/// [page] opens that page (the song on LRCLIB) instead of the web search.
+Future<String?> openLyricsBrowser(BuildContext context, {required String title, String artist = '', Uri? page}) {
   return Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(
     fullscreenDialog: true,
-    builder: (_) => LyricsBrowserView(query: LyricsWebSearch.query(title: title, artist: artist)),
+    builder: (_) => LyricsBrowserView(query: LyricsWebSearch.query(title: title, artist: artist), page: page),
   ));
 }
 
 class LyricsBrowserView extends StatefulWidget {
   final String query;
-  const LyricsBrowserView({super.key, required this.query});
+  final Uri? page;
+  const LyricsBrowserView({super.key, required this.query, this.page});
   @override
   State<LyricsBrowserView> createState() => _LyricsBrowserViewState();
 }
 
 class _LyricsBrowserViewState extends State<LyricsBrowserView> {
   late final WebViewController _web;
-  late final _bar = TextEditingController(text: widget.query);
+  late final _bar = TextEditingController(text: widget.page?.toString() ?? widget.query);
   final _barFocus = FocusNode();
   int _progress = 0;
   bool _canBack = false, _canForward = false;
@@ -80,7 +83,7 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
         onUrlChange: (_) => _syncHistory(),
         onNavigationRequest: _onNavigation,
       ))
-      ..loadRequest(LyricsWebSearch.urlFor(widget.query));
+      ..loadRequest(widget.page ?? LyricsWebSearch.urlFor(widget.query));
     // iOS: swipe from the left edge for the previous page, as in Safari.
     final platform = _web.platform;
     if (platform is WebKitWebViewController) platform.setAllowsBackForwardNavigationGestures(true);

@@ -70,7 +70,7 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
                     result.success(null)
                 }
                 "playFromSearch" -> playFromSearch(call.argument<String>("query") ?: "", call.argument<String>("package"), result)
-                "artwork" -> result.success(artwork())
+                "artwork" -> result.success(artwork(call.argument<String>("title")))
                 else -> result.notImplemented()
             }
         }
@@ -193,8 +193,10 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
     }
 
     /** The current album art as JPEG, at most 640 px, or null. */
-    private fun artwork(): ByteArray? {
+    private fun artwork(title: String?): ByteArray? {
         val md = current?.metadata ?: return null
+        val playing = md.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        if (title != null && playing != title) return null
         val art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: return null
         val scale = minOf(1f, 640f / maxOf(art.width, art.height))
         val bmp = if (scale < 1f) Bitmap.createScaledBitmap(art, (art.width * scale).toInt(), (art.height * scale).toInt(), true) else art

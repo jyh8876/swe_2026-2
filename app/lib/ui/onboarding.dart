@@ -498,6 +498,8 @@ class _OnboardingKeyEntryState extends State<OnboardingKeyEntry> {
           const SizedBox(height: 6),
           Text(error, style: const TextStyle(fontSize: 12, color: red)),
         ],
+        const SizedBox(height: 16),
+        const CloudNotice(),
         if (_checking) const Padding(padding: EdgeInsets.only(top: 20), child: Center(child: CircularProgressIndicator())),
       ],
       primary: PrimaryButton(tr('API 키 연결하기'), onPressed: _key.text.trim().isEmpty || _checking ? null : _connect),

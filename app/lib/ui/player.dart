@@ -62,7 +62,9 @@ class _PlayerViewState extends State<PlayerView> with TickerProviderStateMixin {
     _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (!mounted) return;
       final song = _model.collection.song(id);
-      if (song != null && _currentIndex(_model, song, _model.collection.linesFor(id)) != _lastIndex) setState(() {});
+      if (song == null) return;
+      if (_watched && _model.catchSongEnd(song)) _toTop();
+      if (_currentIndex(_model, song, _model.collection.linesFor(id)) != _lastIndex) setState(() {});
     });
     if (widget.openTiming) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -91,6 +93,27 @@ class _PlayerViewState extends State<PlayerView> with TickerProviderStateMixin {
     _scroll.dispose();
     _recordLater(_session);
     super.dispose();
+  }
+
+  /// The song went back to its start: so do the lyrics.
+  void _toTop() {
+    _resume?.cancel();
+    _following = true;
+    if (!_scroll.hasClients) return;
+    _programmaticScroll = true;
+    _scroll
+        .animateTo(0, duration: const Duration(milliseconds: 500), curve: Curves.easeInOutCubic)
+        .whenComplete(() => _programmaticScroll = false);
+  }
+
+  /// This song's lyrics are what the user is looking at: the top screen of the Home tab, with the
+  /// app in front. Only then is the end of the song caught (music just playing is left alone).
+  bool get _watched {
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) return false;
+    if (_rec != null || _model.selectedTab != AppTab.library) return false;
+    final top = _model.libraryPath.lastOrNull;
+    return top is PlayerRoute && top.songID == id;
   }
 
   // ── Derived state ──

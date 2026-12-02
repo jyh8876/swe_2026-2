@@ -18,7 +18,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final m = AppModel.test(
       collection: CollectionSnapshot(),
-      settings: AppSettings()..hasOnboarded = true,
+      settings: AppSettings()
+        ..hasOnboarded = true
+        ..addFlow = AddFlow.form,
       prefs: await SharedPreferences.getInstance(),
       baseDir: Directory.systemTemp.createTempSync(),
     );

@@ -215,9 +215,10 @@ class _AddSongViewState extends State<AddSongView> {
     context.readModel.push(CoverSelectRoute(widget.draft));
   }
 
-  /// In-app browser on the LRC search; the lyrics taken there fill the field.
+  /// In-app browser on the song's LRCLIB page (when picked in the search) or the LRC web search; the lyrics taken there fill the field.
   Future<void> _searchWeb() async {
-    final lyrics = await openLyricsBrowser(context, title: _title.text, artist: _artist.text);
+    final lyrics = await openLyricsBrowser(context,
+        title: _title.text, artist: _artist.text, page: widget.draft.lyricsPageFor(_title.text, _artist.text));
     if (!mounted || lyrics == null || lyrics.trim().isEmpty) return;
     setState(() => _lyrics.text = lyrics.trim());
   }
@@ -225,7 +226,7 @@ class _AddSongViewState extends State<AddSongView> {
 
 
 /// Saves the drafted song with its cover and opens the translating screen. Shared by the cover
-/// screen; checks the engine, duplicates and the one-time cloud notice first.
+/// screen; checks the engine, and duplicates first.
 Future<void> addToCollection(BuildContext context, AddSongDraft draft, {String? coverPath}) async {
   final model = context.readModel;
   // The chosen engine cannot translate yet (e.g. the on-device model is not downloaded).
@@ -257,20 +258,6 @@ Future<void> addToCollection(BuildContext context, AddSongDraft draft, {String? 
     if (!context.mounted) return;
     if (choice == 'open') model.setPath([PlayerRoute(existing.id)]);
     if (choice != 'add') return;
-  }
-  final engine = model.settings.engine;
-  if (engine.isCloud && !model.settings.cloudNoticeAccepted) {
-    final ok = await confirmDialog(
-      context,
-      title: tr('가사가 선택한 AI 서비스로 전송돼요'),
-      message: switch (engine) {
-        EngineKind.gateway => tr('LLM 게이트웨이로 가사를 보내 번역하고, 사용량은 게이트웨이 계정에 청구돼요.'),
-        _ => tr('{0} API로 가사를 보내 번역하고, 사용량은 내 API 계정에 청구돼요. 노래 한 곡에 약 \$0.01 미만이에요.', [engine.badgeLabel]),
-      },
-      confirm: tr('계속'),
-    );
-    if (!ok || !context.mounted) return;
-    model.updateSettings((s) => s.cloudNoticeAccepted = true);
   }
   if (model.settings.engine.isCloud && !model.currentEngine().isAvailable) {
     model.showBanner(AppBanner(LLMError.missingAPIKey.userMessage, actionTitle: tr('설정')));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -260,6 +261,38 @@ class AppleMusicLibrary {
     return (read(r['playlists'], SpotifyListKind.playlist), read(r['albums'], SpotifyListKind.album));
   }
 
+  static final _art = <String, Future<Uint8List?>>{};
+  static final _waiting = <Completer<void>>[];
+  static int _running = 0;
+
+  /// A cover without a web address (most of the library on iOS), read on the phone or, for lists,
+  /// taken from one of their songs. [kind] is playlist, album or song. A few at a time, kept while
+  /// the app runs; a miss is tried again when the screen is opened again.
+  static Future<Uint8List?> cover({required String kind, required String id, required String name, String artist = ''}) {
+    final key = '$kind|$id|$name|$artist';
+    return _art[key] ??= () async {
+      if (_running >= 3) {
+        final turn = Completer<void>();
+        _waiting.add(turn);
+        await turn.future;
+      }
+      _running++;
+      Uint8List? bytes;
+      try {
+        bytes = await _channel
+            .invokeMethod<Uint8List>('libraryArtwork', {'kind': kind, 'id': id, 'name': name, 'artist': artist})
+            .timeout(const Duration(seconds: 20));
+      } catch (_) {
+        bytes = null;
+      } finally {
+        _running--;
+        if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+      }
+      if (bytes == null) _art.remove(key);
+      return bytes;
+    }();
+  }
+
   static Future<List<SpotifyTrack>> tracks(SpotifyList list) async {
     final List r;
     try {
@@ -280,7 +313,8 @@ class AppleMusicLibrary {
             artist: m['artist'] as String? ?? '',
             album: m['album'] as String? ?? (list.kind == SpotifyListKind.album ? list.name : null),
             duration: (m['duration'] as num?)?.toDouble(),
-            imageUrl: m['imageUrl'] as String? ?? list.imageUrl,
+            // A playlist's picture is not the song's cover; an album's is.
+            imageUrl: m['imageUrl'] as String? ?? (list.kind == SpotifyListKind.album ? list.imageUrl : null),
           ),
     ];
   }

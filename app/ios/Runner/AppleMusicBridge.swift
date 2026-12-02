@@ -12,6 +12,7 @@ import UIKit
 /// - `openAccessSettings`: shows the system permission prompt the first time, then Settings.
 /// - `start` / `stop`: begin / end reporting the playing track on the event channel.
 /// - `play`, `pause`, `next`, `previous`, `seek` {positionMs}, `artwork`, `playFromSearch` {query}.
+/// - `libraryArtwork` {kind: playlist|album|song, id, name, artist}: a library cover as image data.
 /// - `libraryLists`: playlists and albums in the user's Apple Music library.
 /// - `listTracks` {kind: playlist|album, id}: the tracks of one of them.
 ///
@@ -93,7 +94,17 @@ final class AppleMusicBridge: NSObject, FlutterStreamHandler {
       player.playbackTime = max(0, (ms?.doubleValue ?? 0) / 1000)
       result(nil)
     case "artwork":
-      result(artworkData())
+      let title = (call.arguments as? [String: Any])?["title"] as? String
+      Task { @MainActor in result(await self.artworkData(title: title)) }
+    case "libraryArtwork":
+      guard requireAccess(result) else { return }
+      let args = call.arguments as? [String: Any] ?? [:]
+      let kind = args["kind"] as? String ?? "", id = args["id"] as? String ?? ""
+      let name = args["name"] as? String ?? "", artist = args["artist"] as? String ?? ""
+      Task {
+        let data = await self.libraryArtwork(kind: kind, id: id, name: name, artist: artist)
+        await MainActor.run { result(data.map { FlutterStandardTypedData(bytes: $0) }) }
+      }
     case "libraryLists":
       guard requireAccess(result) else { return }
       Task { await self.libraryLists(result) }
@@ -152,7 +163,7 @@ final class AppleMusicBridge: NSObject, FlutterStreamHandler {
   // MARK: Library (Apple Music API through MusicKit)
 
   /// Library artwork is often a `musicKit://` URL that only MusicKit's own views can draw; those are
-  /// left out and the app draws its generated cover instead.
+  /// left out here and the app asks for them with `libraryArtwork`.
   private static func artURL(_ art: Artwork?) -> String? {
     guard let url = art?.url(width: 300, height: 300), let scheme = url.scheme, scheme.hasPrefix("http") else { return nil }
     return url.absoluteString
@@ -344,12 +355,123 @@ final class AppleMusicBridge: NSObject, FlutterStreamHandler {
     return Int(seconds * 1000)
   }
 
-  /// The playing track's cover as JPEG. MusicKit artwork URLs are not plain http for library
-  /// songs, so this reads it from the media library item.
-  private func artworkData() -> Any? {
-    guard let art = MPMusicPlayerController.systemMusicPlayer.nowPlayingItem?.artwork,
-          let image = art.image(at: CGSize(width: 800, height: 800)),
-          let data = image.jpegData(compressionQuality: 0.9) else { return nil }
+  /// The playing track's cover as JPEG: the media library item first (MusicKit artwork URLs are not
+  /// plain http for library songs), then MusicKit's own address. Nil when [title] is no longer the
+  /// track that plays.
+  @MainActor
+  private func artworkData(title: String?) async -> Any? {
+    if let item = MPMusicPlayerController.systemMusicPlayer.nowPlayingItem, title == nil || item.title == title,
+       let data = Self.jpeg(item.artwork) {
+      return FlutterStandardTypedData(bytes: data)
+    }
+    guard let entry = player.queue.currentEntry, title == nil || entry.title == title,
+          let address = Self.artURL(entry.artwork), let data = await Self.download(address) else { return nil }
     return FlutterStandardTypedData(bytes: data)
+  }
+
+  // MARK: Library covers
+
+  private static func jpeg(_ art: MPMediaItemArtwork?, side: CGFloat = 800) -> Data? {
+    art?.image(at: CGSize(width: side, height: side))?.jpegData(compressionQuality: 0.9)
+  }
+
+  private static func download(_ address: String) async -> Data? {
+    guard let url = URL(string: address),
+          let (data, response) = try? await URLSession.shared.data(from: url),
+          (response as? HTTPURLResponse)?.statusCode == 200, UIImage(data: data) != nil else { return nil }
+    return data
+  }
+
+  /// Covers of the library lists from the Apple Music API, by id and by name; read once per run.
+  private var webCovers: [String: [String: String]] = [:]
+
+  @MainActor
+  private func webCover(kind: String, id: String, name: String) async -> String? {
+    if webCovers[kind] == nil {
+      var found: [String: String] = [:]
+      var path: String? = "/v1/me/library/\(kind)s?limit=100"
+      var pages = 0
+      while let p = path, pages < 5, let url = URL(string: "https://api.music.apple.com" + p) {
+        path = nil
+        pages += 1
+        guard let response = try? await MusicDataRequest(urlRequest: URLRequest(url: url)).response(),
+              let json = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any] else { break }
+        for item in json["data"] as? [[String: Any]] ?? [] {
+          guard let attributes = item["attributes"] as? [String: Any],
+                let art = attributes["artwork"] as? [String: Any],
+                let template = art["url"] as? String, template.hasPrefix("http") else { continue }
+          let address = template.replacingOccurrences(of: "{w}", with: "300").replacingOccurrences(of: "{h}", with: "300")
+          if let key = item["id"] as? String { found["id:" + key] = address }
+          if let title = attributes["name"] as? String, found["name:" + title] == nil { found["name:" + title] = address }
+        }
+        path = json["next"] as? String
+      }
+      if !found.isEmpty { webCovers[kind] = found }
+      return found["id:" + id] ?? found["name:" + name]
+    }
+    return webCovers[kind]?["id:" + id] ?? webCovers[kind]?["name:" + name]
+  }
+
+  /// A cover kept in the phone's media library.
+  private static func localCover(kind: String, name: String, artist: String) -> Data? {
+    switch kind {
+    case "playlist":
+      let query = MPMediaQuery.playlists()
+      query.addFilterPredicate(MPMediaPropertyPredicate(value: name, forProperty: MPMediaPlaylistPropertyName))
+      for item in (query.collections?.first?.items ?? []).prefix(10) {
+        if let data = jpeg(item.artwork, side: 300) { return data }
+      }
+      return nil
+    case "album":
+      let query = MPMediaQuery.albums()
+      query.addFilterPredicate(MPMediaPropertyPredicate(value: name, forProperty: MPMediaItemPropertyAlbumTitle))
+      let items = query.items ?? []
+      let same = items.first { $0.albumArtist == artist || $0.artist == artist } ?? (artist.isEmpty ? items.first : nil)
+      return jpeg(same?.artwork, side: 300)
+    default:
+      let query = MPMediaQuery.songs()
+      query.addFilterPredicate(MPMediaPropertyPredicate(value: name, forProperty: MPMediaItemPropertyTitle))
+      return jpeg((query.items ?? []).first { $0.artist == artist }?.artwork, side: 300)
+    }
+  }
+
+  /// The catalog's cover of a song or an album.
+  private static func catalogCover(album: Bool, name: String, artist: String) async -> Data? {
+    do {
+      let term = "\(artist) \(name)".trimmingCharacters(in: .whitespaces)
+      let address: String?
+      if album {
+        var request = MusicCatalogSearchRequest(term: term, types: [Album.self])
+        request.limit = 1
+        address = artURL(try await request.response().albums.first?.artwork)
+      } else {
+        var request = MusicCatalogSearchRequest(term: term, types: [Song.self])
+        request.limit = 1
+        address = artURL(try await request.response().songs.first?.artwork)
+      }
+      guard let address else { return nil }
+      return await download(address)
+    } catch {
+      return nil
+    }
+  }
+
+  /// A library cover: Apple Music's own picture, then the one on the phone, then the catalog's. A
+  /// playlist without a picture shows the cover of its first songs.
+  private func libraryArtwork(kind: String, id: String, name: String, artist: String) async -> Data? {
+    if kind != "song", let address = await webCover(kind: kind, id: id, name: name), let data = await Self.download(address) {
+      return data
+    }
+    if let data = Self.localCover(kind: kind, name: name, artist: artist) { return data }
+    if kind != "playlist" { return await Self.catalogCover(album: kind == "album", name: name, artist: artist) }
+    var request = MusicLibraryRequest<Playlist>()
+    request.filter(matching: \.id, equalTo: MusicItemID(id))
+    guard let playlist = try? await request.response().items.first,
+          let tracks = try? await playlist.with([.tracks]).tracks else { return nil }
+    for track in tracks.prefix(3) {
+      if let address = Self.artURL(track.artwork), let data = await Self.download(address) { return data }
+      if let data = await Self.catalogCover(album: false, name: track.title, artist: track.artistName) { return data }
+    }
+    return nil
   }
 }

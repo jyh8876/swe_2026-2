@@ -220,8 +220,32 @@ class _PlaybackControlsState extends State<PlaybackControls> with SingleTickerPr
       bar,
       Padding(padding: const EdgeInsets.only(top: 2), child: times),
       SizedBox(height: widget.compact ? 4 : 10),
-      transport,
+      if (widget.compact)
+        transport
+      else
+        Stack(alignment: Alignment.center, children: [
+          transport,
+          Positioned(right: 0, child: _repeat(model, c)),
+        ]),
     ]);
+  }
+
+  /// On: the song starts over at its end. Off: it goes back to the start and stops there.
+  Widget _repeat(AppModel model, ControlColors c) {
+    final on = model.settings.repeatSong;
+    return Semantics(
+      toggled: on,
+      child: IconButton(
+        tooltip: on ? tr('한 곡 반복 끄기') : tr('한 곡 반복'),
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          model.updateSettings((s) => s.repeatSong = !on);
+        },
+        iconSize: 24,
+        color: on ? c.brand : c.subtle,
+        icon: const Icon(Icons.repeat_one_rounded),
+      ),
+    );
   }
 
   Widget _ctrl(ControlColors c, IconData icon, String label, VoidCallback? onTap, bool compact) => IconButton(

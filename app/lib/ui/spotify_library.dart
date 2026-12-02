@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart' hide Route;
 
@@ -236,7 +237,7 @@ class SpotifyListTile extends StatelessWidget {
                   : Stack(
                       fit: StackFit.expand,
                       children: [
-                        SpotifyArt(url: list.imageUrl, seed: list.id),
+                        _listArt(list),
                         if (list.kind == SpotifyListKind.playlist &&
                             !list.readable)
                           Positioned(
@@ -275,6 +276,53 @@ class SpotifyListTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+Widget _listArt(SpotifyList l) => l.appleMusic && l.imageUrl == null
+    ? AppleMusicArt(
+        kind: l.kind == SpotifyListKind.album ? 'album' : 'playlist',
+        id: l.id,
+        name: l.name,
+        artist: l.subtitle ?? '',
+      )
+    : SpotifyArt(url: l.imageUrl, seed: l.id);
+
+/// An Apple Music library cover that has no web address; the generated cover until it arrives.
+class AppleMusicArt extends StatefulWidget {
+  final String kind, id, name, artist;
+  final double radius;
+  const AppleMusicArt({super.key, required this.kind, required this.id, required this.name, this.artist = '', this.radius = 4});
+  @override
+  State<AppleMusicArt> createState() => _AppleMusicArtState();
+}
+
+class _AppleMusicArtState extends State<AppleMusicArt> {
+  late Future<Uint8List?> _cover = _load();
+
+  Future<Uint8List?> _load() => AppleMusicLibrary.cover(kind: widget.kind, id: widget.id, name: widget.name, artist: widget.artist);
+
+  @override
+  void didUpdateWidget(AppleMusicArt old) {
+    super.didUpdateWidget(old);
+    if (old.kind != widget.kind || old.id != widget.id || old.name != widget.name) _cover = _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = GeneratedCover(seed: widget.id, radius: widget.radius);
+    return FutureBuilder<Uint8List?>(
+      future: _cover,
+      builder: (_, snap) => snap.data == null
+          ? fallback
+          : AspectRatio(
+              aspectRatio: 1,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(widget.radius),
+                child: Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => fallback),
+              ),
+            ),
     );
   }
 }
@@ -439,7 +487,7 @@ class _SpotifyTracksViewState extends State<SpotifyTracksView> {
                   height: 96,
                   child: l.kind == SpotifyListKind.liked
                       ? _likedArt()
-                      : SpotifyArt(url: l.imageUrl, seed: l.id),
+                      : _listArt(l),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -544,11 +592,13 @@ class _SpotifyTracksViewState extends State<SpotifyTracksView> {
                       SizedBox(
                         width: 48,
                         height: 48,
-                        child: SpotifyArt(
-                          url: track.imageUrl,
-                          seed: track.id,
-                          radius: 3,
-                        ),
+                        child: l.appleMusic && track.imageUrl == null
+                            ? AppleMusicArt(kind: 'song', id: track.id, name: track.title, artist: track.artist, radius: 3)
+                            : SpotifyArt(
+                                url: track.imageUrl,
+                                seed: track.id,
+                                radius: 3,
+                              ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(

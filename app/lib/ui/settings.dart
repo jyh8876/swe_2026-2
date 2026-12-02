@@ -86,14 +86,13 @@ class _SettingsViewState extends State<SettingsView> {
                 _nav(tr('내 컬렉션 자랑하기'), () => showShareCard(context)),
               ]),
           ],
-          // Home layout, two variants for the survey: B picks the layout here, C on the home with
-          // one folding button next to "노래 추가". Album slide is the default layout either way.
-          _section(tr('보기 방식'), [
+          // Old: the add screen at once. New: the song search first.
+          _section(tr('노래 추가 방식'), [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: SizedBox(
                 width: double.infinity,
-                child: SegmentedButton<LayoutControl>(
+                child: SegmentedButton<AddFlow>(
                   showSelectedIcon: false,
                   style: SegmentedButton.styleFrom(
                     selectedBackgroundColor: t.accent,
@@ -103,59 +102,20 @@ class _SettingsViewState extends State<SettingsView> {
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                   segments: [
-                    for (final c in LayoutControl.values)
-                      ButtonSegment(value: c, label: Text(tr(c.label), style: const TextStyle(fontSize: 13))),
+                    for (final f in AddFlow.values) ButtonSegment(value: f, label: Text(f.label, style: const TextStyle(fontSize: 13))),
                   ],
-                  selected: {s.layoutControl},
-                  onSelectionChanged: (v) => model.updateSettings((x) => x.layoutControl = v.first),
+                  selected: {s.addFlow},
+                  onSelectionChanged: (v) => model.updateSettings((x) => x.addFlow = v.first),
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Text(
-                s.layoutControl == LayoutControl.myPage ? tr('여기서 홈 화면 보기 방식을 골라요') : tr('홈 화면 "노래 추가" 왼쪽 버튼을 눌러 골라요'),
+                s.addFlow == AddFlow.search ? tr('노래를 먼저 검색하고 골라서 추가해요') : tr('제목과 아티스트를 직접 입력해서 추가해요'),
                 style: TextStyle(fontSize: 12, color: t.textTertiary),
               ),
             ),
-            if (s.layoutControl == LayoutControl.myPage)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<LibraryLayout>(
-                    showSelectedIcon: false,
-                    style: SegmentedButton.styleFrom(
-                      selectedBackgroundColor: t.accent,
-                      selectedForegroundColor: t.onAccent,
-                      foregroundColor: t.textSecondary,
-                      side: BorderSide(color: t.stroke),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    segments: [
-                      for (final (l, icon) in [
-                        (LibraryLayout.carousel, Icons.view_carousel_outlined),
-                        (LibraryLayout.stack, Icons.layers_outlined),
-                        (LibraryLayout.grid, Icons.grid_view_outlined),
-                        (LibraryLayout.list, Icons.view_list_outlined),
-                      ])
-                        // Icon above the name, so "슬라이드" fits on one line in a quarter of the row.
-                        ButtonSegment(
-                          value: l,
-                          label: Column(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(icon, size: 20),
-                            const SizedBox(height: 2),
-                            Text(tr(l.label), maxLines: 1, softWrap: false, overflow: TextOverflow.fade, style: const TextStyle(fontSize: 12)),
-                          ]),
-                        ),
-                    ],
-                    selected: {s.libraryLayout},
-                    onSelectionChanged: (v) => model.updateSettings((x) => x.libraryLayout = v.first),
-                  ),
-                ),
-              )
-            else
-              const SizedBox(height: 16),
           ]),
           _section(tr('테마'), [
             ListTile(
@@ -540,7 +500,7 @@ class _SettingsViewState extends State<SettingsView> {
           _section(null, [
             _row(
               tr('버전'),
-              trailing: '0.18.4 (${Platform.isIOS ? 'iOS' : 'Android'})',
+              trailing: '0.18.5 (${Platform.isIOS ? 'iOS' : 'Android'})',
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -974,6 +934,8 @@ class _APIKeyEntryViewState extends State<APIKeyEntryView> {
               );
             },
           ),
+          const SizedBox(height: 12),
+          const CloudNotice(),
           const SizedBox(height: 12),
           PrimaryButton(
             tr('키 확인'),

@@ -13,7 +13,10 @@ void main() {
         collection: CollectionSnapshot(), settings: AppSettings()..hasOnboarded = true, prefs: await SharedPreferences.getInstance(), baseDir: Directory.systemTemp.createTempSync());
   });
 
-  test('vinylo://open/search opens the add screen with the query as the title (no search step)', () {
+  test('vinylo://open/search opens the add screen with the query as the title in the old flow, the search in the new one', () {
+    model.openLink(Uri.parse('vinylo://open/search?q=Yellow'));
+    expect((model.libraryPath.single as SearchRoute).prefill, 'Yellow');
+    model.updateSettings((s) => s.addFlow = AddFlow.form);
     model.selectTab(AppTab.my);
     expect(model.openLink(Uri.parse('vinylo://open/search?q=Coldplay%20Yellow')), isTrue);
     expect(model.selectedTab, AppTab.library);
