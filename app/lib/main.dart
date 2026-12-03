@@ -114,19 +114,13 @@ class _MainTabViewState extends State<MainTabView>
   Widget build(BuildContext context) {
     final model = context.model;
     final t = context.theme;
-    final onPlayer =
-        model.selectedTab == AppTab.library &&
-        model.libraryPath.isNotEmpty &&
-        model.libraryPath.last is PlayerRoute;
-    // The player and the add flow (노래 추가 → 커버 선택 → 번역 → 저장 완료) are full-screen: no tab bar.
-    final onAddFlow = model.selectedTab == AppTab.library &&
-        model.libraryPath.isNotEmpty &&
-        (model.libraryPath.last is AddRoute ||
-            model.libraryPath.last is CoverSelectRoute ||
-            model.libraryPath.last is TranslatingRoute ||
-            model.libraryPath.last is SavedRoute);
-    final showChrome = !onPlayer && !onAddFlow;
-    final showMini = showChrome && model.nowPlaying != null;
+    final onLibrary = model.selectedTab == AppTab.library;
+    // The library's screens carry their own tab bar (see _withTabBar); this one serves the other tabs.
+    Widget tabBar() => _tabBar(model, t, model.nowPlaying != null);
+    Widget faded(Widget child) => FadeTransition(
+          opacity: CurvedAnimation(parent: _fade, curve: Curves.easeOut),
+          child: child,
+        );
 
     return PopScope(
       canPop: model.selectedTab == AppTab.library && model.libraryPath.isEmpty,
@@ -141,38 +135,35 @@ class _MainTabViewState extends State<MainTabView>
       child: Scaffold(
         body: Stack(
           children: [
-            FadeTransition(
-              opacity: CurvedAnimation(parent: _fade, curve: Curves.easeOut),
-              child: IndexedStack(
-                index: model.selectedTab.index,
-                children: [
-                  // The library stack is driven by model.libraryPath, so any screen can reset the flow.
-                  Navigator(
-                    key: _libraryNav,
-                    pages: [
-                      const MaterialPage(
-                        key: ValueKey('library'),
-                        child: LibraryView(),
-                      ),
-                      for (final (i, r) in model.libraryPath.indexed)
-                        _page(r, i),
-                    ],
-                    onDidRemovePage: (page) {
-                      // Called for user pops (back gesture); declarative removals no longer match the path.
-                      final path = model.libraryPath;
-                      for (var i = 0; i < path.length; i++) {
-                        if (_keyFor(path[i], i) == page.key) {
-                          model.setPath(path.sublist(0, i));
-                          return;
-                        }
+            IndexedStack(
+              index: model.selectedTab.index,
+              children: [
+                // The library stack is driven by model.libraryPath, so any screen can reset the flow.
+                Navigator(
+                  key: _libraryNav,
+                  pages: [
+                    MaterialPage(
+                      key: const ValueKey('library'),
+                      child: _withTabBar(faded(const LibraryView()), tabBar()),
+                    ),
+                    for (final (i, r) in model.libraryPath.indexed)
+                      _page(r, i, _showsTabBar(model.libraryPath, i) ? tabBar : null),
+                  ],
+                  onDidRemovePage: (page) {
+                    // Called for user pops (back gesture); declarative removals no longer match the path.
+                    final path = model.libraryPath;
+                    for (var i = 0; i < path.length; i++) {
+                      if (_keyFor(path[i], i) == page.key) {
+                        model.setPath(path.sublist(0, i));
+                        return;
                       }
-                    },
-                  ),
-                  const QuizHomeView(),
-                  const PhraseBoxView(),
-                  const SettingsView(asTab: true),
-                ],
-              ),
+                    }
+                  },
+                ),
+                faded(const QuizHomeView()),
+                faded(const PhraseBoxView()),
+                faded(const SettingsView(asTab: true)),
+              ],
             ),
             // Swipe right from the left edge to go back (iOS and Android alike).
             Positioned(
@@ -204,7 +195,7 @@ class _MainTabViewState extends State<MainTabView>
               ),
           ],
         ),
-        bottomNavigationBar: showChrome ? _tabBar(model, t, showMini) : null,
+        bottomNavigationBar: onLibrary ? null : tabBar(),
       ),
     );
   }
@@ -225,6 +216,14 @@ class _MainTabViewState extends State<MainTabView>
       }
     }
   }
+
+  /// The player and the add flow (노래 검색 → 노래 추가 → 커버 선택 → 번역 → 저장 완료) are full-screen;
+  /// a playlist is too when it was opened from the search screen.
+  bool _showsTabBar(List<Route> path, int i) => path[i] is SpotifyListRoute && !path.take(i).any((r) => r is SearchRoute);
+
+  /// A library screen with the tab bar as part of it: the bar slides away with the screen, so the
+  /// screen keeps its height while the player opens over it. Its own messenger keeps snack bars above the bar.
+  Widget _withTabBar(Widget child, Widget bar) => ScaffoldMessenger(child: Scaffold(body: child, bottomNavigationBar: bar));
 
   /// The tab bar, with the mini player docked on top of it as one full-width box.
   Widget _tabBar(AppModel model, AppTheme t, bool showMini) {
@@ -340,7 +339,7 @@ class _MainTabViewState extends State<MainTabView>
     }}',
   );
 
-  Page<void> _page(Route r, int i) {
+  Page<void> _page(Route r, int i, Widget Function()? tabBar) {
     final Widget child = switch (r) {
       SearchRoute(:final prefill, :final hint) => SearchView(
         initialQuery: prefill,
@@ -356,6 +355,6 @@ class _MainTabViewState extends State<MainTabView>
       ),
       SpotifyListRoute(:final list) => SpotifyTracksView(list: list),
     };
-    return MaterialPage(key: _keyFor(r, i), child: child);
+    return MaterialPage(key: _keyFor(r, i), child: tabBar == null ? child : _withTabBar(child, tabBar()));
   }
 }
