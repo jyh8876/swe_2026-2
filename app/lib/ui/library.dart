@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -14,6 +15,7 @@ import '../core/models.dart';
 import 'components.dart';
 import 'song_actions.dart';
 import 'covers.dart';
+import 'music_app_dialog.dart';
 import 'share_card.dart';
 import 'spotify_library.dart';
 
@@ -326,6 +328,17 @@ BadgeStatus songBadge(AppModel model, Song song) {
 void _openSong(AppModel model, Song song) =>
     model.push(model.isTranslating(song.id) ? TranslatingRoute(song.id) : PlayerRoute(song.id));
 
+/// A tap on a song's album that opens the player. On iOS without Apple Music a dialog over the
+/// player sends the user to their music app.
+void _tapSong(BuildContext context, AppModel model, Song song) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  _openSong(model, song);
+  if (!isIOS) return;
+  unawaited(() async {
+    if (!await model.attachMusicApp() && navigator.mounted && !model.isTranslating(song.id)) await showMusicAppDialog(navigator.context, song);
+  }());
+}
+
 TextStyle _titleStyle(AppTheme t) => TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w700, letterSpacing: -0.24, color: t.textPrimary);
 TextStyle _artistStyle(AppTheme t) => TextStyle(fontSize: 14, height: 18 / 14, letterSpacing: -0.21, color: t.textTertiary);
 
@@ -492,7 +505,7 @@ class _CarouselState extends State<_Carousel> with SingleTickerProviderStateMixi
             label: tr('{0}, {1} 재생', [song.title, song.artist]),
             child: Pressable(
               scale: 0.98,
-              onTap: () => ad < 0.05 ? _openSong(model, song) : _goTo(i),
+              onTap: () => ad < 0.05 ? _tapSong(context, model, song) : _goTo(i),
               onLongPress: () {
                 HapticFeedback.mediumImpact();
                 showSongMenu(context, song);
@@ -605,6 +618,16 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
     done.whenComplete(() {
       if (mounted && _playlist && _front != _played) _play(_front);
     });
+  }
+
+  /// iOS without Apple Music cannot play from here: the player opens with the music app dialog.
+  Future<void> _tapAlbum(int i) async {
+    final model = context.readModel;
+    if (isIOS && !model.spotifyConnected && !await model.attachMusicApp()) {
+      if (mounted) _tapSong(context, model, widget.songs[i]);
+    } else if (mounted) {
+      _play(i);
+    }
   }
 
   void _play(int i) {
@@ -722,7 +745,7 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
               button: true,
               label: tr('{0}, {1} 재생', [song.title, song.artist]),
               child: GestureDetector(
-                onTap: () => d.abs() < 0.5 ? _play(i) : _settle(i.toDouble()),
+                onTap: () => d.abs() < 0.5 ? _tapAlbum(i) : _settle(i.toDouble()),
                 onLongPress: () => showSongMenu(context, song),
                 child: _GlassPlate(song: song, size: card, tint: _tint(song), translating: model.isTranslating(song.id)),
               ),
@@ -920,7 +943,7 @@ class _Grid extends StatelessWidget {
                 label: tr('{0}, {1} 재생', [song.title, song.artist]),
                 excludeSemantics: true,
                 child: GestureDetector(
-                  onTap: () => _openSong(model, song),
+                  onTap: () => _tapSong(context, model, song),
                   onLongPress: () => showSongMenu(context, song),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     SleeveWithDisc(song: song, width: w, translating: model.isTranslating(song.id)),
@@ -973,7 +996,7 @@ class _List extends StatelessWidget {
           confirmDismiss: (_) async => (await askDelete(context, song)) != null,
           onDismissed: (_) {},
           child: InkWell(
-            onTap: () => _openSong(model, song),
+            onTap: () => _tapSong(context, model, song),
             onLongPress: () => showSongMenu(context, song),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),

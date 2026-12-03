@@ -1235,12 +1235,15 @@ class AppModel extends ChangeNotifier {
         return;
       }
       _pendingStart = _PendingStart(song.id, at, DateTime.now());
-      final err = await app.playFromSearch('${TrackNormalizer.primaryArtist(song.artist)} ${song.title}'.trim(), package: _lastMusicPackage);
+      final err = await app.playFromSearch(searchQuery(song), package: _lastMusicPackage);
       if (err != null) fail(err);
     } catch (e) {
       fail('$e');
     }
   }
+
+  /// What a music app is searched for to find [song].
+  String searchQuery(Song song) => '${TrackNormalizer.primaryArtist(song.artist)} ${song.title}'.trim();
 
   /// A song asked to start in another music app; seeks to [at] once the app reports it.
   _PendingStart? _pendingStart;

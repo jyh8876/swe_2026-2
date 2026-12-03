@@ -556,6 +556,10 @@ const Map<String, Map<String, String>> uiStrings = {
     '커버 이미지 추가': 'Add cover image',
     '키가 없다면 \'API 키 만들기\'를 눌러요': 'No key yet? Tap \'Create API key\'',
     '키를 복사해서 돌아와요': 'Copy the key and come back',
+    '음악 앱에서 노래를 재생하고\nVinylo로 돌아오세요': 'Play the song in your music app,\nthen come back to Vinylo',
+    '{0}에서 듣기': 'Listen on {0}',
+    '다른 음악 앱에서 재생해도 돼요': 'You can also play it in another music app',
+    '음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.': 'Couldn\'t open the music app. Please search for the song there.',
   },
   'zh': {
     '노래 추가 방식': '添加歌曲方式',
@@ -1111,6 +1115,10 @@ const Map<String, Map<String, String>> uiStrings = {
     '커버 이미지 추가': '添加封面图片',
     '키가 없다면 \'API 키 만들기\'를 눌러요': '没有密钥的话，点“创建 API 密钥”',
     '키를 복사해서 돌아와요': '复制密钥后返回',
+    '음악 앱에서 노래를 재생하고\nVinylo로 돌아오세요': '在音乐应用中播放歌曲，\n然后回到 Vinylo',
+    '{0}에서 듣기': '在 {0} 中收听',
+    '다른 음악 앱에서 재생해도 돼요': '也可以用其他音乐应用播放',
+    '음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.': '无法打开音乐应用。请在音乐应用中直接搜索。',
   },
   'ja': {
     '노래 추가 방식': '曲の追加方法',
@@ -1666,5 +1674,9 @@ const Map<String, Map<String, String>> uiStrings = {
     '커버 이미지 추가': 'カバー画像を追加',
     '키가 없다면 \'API 키 만들기\'를 눌러요': 'キーがなければ「API キーを作成」を押します',
     '키를 복사해서 돌아와요': 'キーをコピーして戻ってきます',
+    '음악 앱에서 노래를 재생하고\nVinylo로 돌아오세요': '音楽アプリで曲を再生して、\nVinyloに戻ってきてください',
+    '{0}에서 듣기': '{0}で聴く',
+    '다른 음악 앱에서 재생해도 돼요': 'ほかの音楽アプリで再生しても大丈夫です',
+    '음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.': '音楽アプリを開けませんでした。音楽アプリで直接検索してください。',
   },
 };
