@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart' hide Route;
-import 'package:flutter/services.dart';
 
 import '../app/app_model.dart';
 import '../app/i18n.dart';
 import '../app/theme.dart';
 import '../core/llm.dart';
-import '../core/lyrics.dart';
 import '../core/models.dart';
 import 'components.dart';
 import 'lyrics_browser.dart';
@@ -37,7 +35,6 @@ class _AddSongViewState extends State<AddSongView> {
 
   bool get _canContinue => _title.text.trim().isNotEmpty && _artist.text.trim().isNotEmpty && _lyrics.text.trim().isNotEmpty;
 
-  static const _info = Color(0xFF217CF9); // bg/informative/solid
   static const _placeholder = Color(0xFFB0B3BA); // fg/placeholder
 
   TextStyle _s(double size, FontWeight w, Color c, double ls, double h) =>
@@ -62,22 +59,12 @@ class _AddSongViewState extends State<AddSongView> {
     );
   }
 
-  /// Figma "클립보드에서 붙여넣기": the bar at the bottom of the empty lyrics box.
-  Future<void> _paste() async {
-    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
-    if (!mounted || text.isEmpty) return;
-    setState(() => _lyrics.text = PageLyrics.lrc(text) ?? text);
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = context.theme;
     final model = context.model;
     final base = Theme.of(context);
     final label = _s(12, FontWeight.w700, t.textTertiary, -0.24, 16);
-    final hasLyrics = _lyrics.text.trim().isNotEmpty;
-    final type = hasLyrics ? LRCParser.parse(_lyrics.text).type : null;
-    final showChip = _title.text.trim().isNotEmpty || _artist.text.trim().isNotEmpty;
     // Figma 노래 추가 (SUIT, 12/14px text styles). The font applies to this screen only.
     return Theme(
       data: base.copyWith(
@@ -99,78 +86,14 @@ class _AddSongViewState extends State<AddSongView> {
             const SizedBox(height: 6),
             _input(_artist, '아티스트명을 입력해주세요.'),
             const SizedBox(height: 16),
-            // "가사" + the how-to link, the lyrics search chip once a title or artist is in,
-            // then the 226px lyrics box with the clipboard bar inside.
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text(tr('가사'), style: label),
-              InkWell(
-                onTap: () => showLyricsGuide(context),
-                child: Text(tr('가사는 어떻게 불러오나요?'),
-                    style: _s(12, FontWeight.w700, t.textPrimary, -0.24, 16).copyWith(decoration: TextDecoration.underline)),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            if (showChip) ...[
-              LyricsSearchChip(title: _title.text, artist: _artist.text, onTap: _searchWeb),
-              const SizedBox(height: 6),
-            ],
-            Container(
-              height: 226,
-              decoration: BoxDecoration(border: Border.all(color: t.stroke), borderRadius: BorderRadius.circular(10)),
-              child: Column(children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: TextField(
-                      controller: _lyrics,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      autocorrect: false,
-                      onChanged: (_) => setState(() {}),
-                      style: _s(14, FontWeight.w400, t.textPrimary, -0.21, 18),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: false,
-                        contentPadding: EdgeInsets.zero,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: tr('이곳에 가사를 붙여넣어 주세요.'),
-                        hintStyle: _s(14, FontWeight.w400, _placeholder, -0.21, 18),
-                      ),
-                    ),
-                  ),
-                ),
-                if (!hasLyrics)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                    child: InkWell(
-                      onTap: _paste,
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(border: Border(top: BorderSide(color: t.stroke))),
-                        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          Icon(Icons.content_paste_rounded, size: 18, color: t.textPrimary),
-                          const SizedBox(width: 4),
-                          Text(tr('클립보드에서 붙여넣기'), style: _s(14, FontWeight.w700, t.textPrimary, -0.28, 18)),
-                        ]),
-                      ),
-                    ),
-                  ),
-              ]),
+            LyricsInput(
+              controller: _lyrics,
+              showSearch: _title.text.trim().isNotEmpty || _artist.text.trim().isNotEmpty,
+              searchTitle: _title.text,
+              searchArtist: _artist.text,
+              onSearch: _searchWeb,
+              onChanged: () => setState(() {}),
             ),
-            // Timestamps such as [00:13.04] are recognised by themselves; no switch to set.
-            if (type != null) ...[
-              const SizedBox(height: 6),
-              Row(children: [
-                const Icon(Icons.check, size: 16, color: _info),
-                const SizedBox(width: 2),
-                Text(type == LyricsType.synced ? tr('싱크 가사를 인식했어요') : tr('가사를 인식했어요'),
-                    style: _s(12, FontWeight.w700, _info, -0.24, 16)),
-              ]),
-            ],
             const SizedBox(height: 16),
             Text(tr('번역 언어'), style: label),
             const SizedBox(height: 6),

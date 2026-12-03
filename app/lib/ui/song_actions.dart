@@ -69,7 +69,6 @@ class _EditSongViewState extends State<EditSongView> {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.theme;
     final model = context.model;
     return Scaffold(
       appBar: AppBar(title: Text(tr('노래·가사 수정')), centerTitle: true),
@@ -82,22 +81,14 @@ class _EditSongViewState extends State<EditSongView> {
         const SizedBox(height: 8),
         OutlinedField(controller: _artist, hint: tr('아티스트'), onChanged: (_) => setState(() {})),
         const SizedBox(height: 18),
-        SectionLabel(tr('가사')),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          if (_title.text.trim().isNotEmpty) LyricsSearchChip(title: _title.text, artist: _artist.text, onTap: _searchWeb),
-          ClipboardPasteChip(controller: _lyrics, onPasted: () => setState(() {})),
-        ]),
-        const SizedBox(height: 8),
-        OutlinedField(
+        LyricsInput(
           controller: _lyrics,
-          hint: tr('이곳에 가사를 붙여넣어 주세요.'),
-          minLines: 10,
-          maxLines: 14,
-          style: TextStyle(color: t.textPrimary, fontSize: 13, fontFamily: 'monospace', height: 1.4),
-          onChanged: (_) => setState(() {}),
+          showSearch: _title.text.trim().isNotEmpty || _artist.text.trim().isNotEmpty,
+          searchTitle: _title.text,
+          searchArtist: _artist.text,
+          onSearch: _searchWeb,
+          onChanged: () => setState(() {}),
         ),
-        const SizedBox(height: 6),
         const SizedBox(height: 18),
         SectionLabel(tr('번역 언어')),
         const SizedBox(height: 8),

@@ -11,6 +11,7 @@ import '../app/i18n.dart';
 import '../app/platform_services.dart';
 import '../app/theme.dart';
 import '../core/lyrics.dart';
+import '../core/models.dart';
 import 'components.dart';
 import 'lyrics_import_guide_graphic.dart';
 
@@ -361,7 +362,7 @@ class LyricsGuideView extends StatelessWidget {
           const SizedBox(height: 24),
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: const Color(0xFFF3F4F5), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: t.isDark ? t.surface : const Color(0xFFF3F4F5), borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(tr('LRC 가사는 무엇인가요?'), style: s(16, FontWeight.w700, t.textPrimary, -0.24, 22)),
               const SizedBox(height: 6),
@@ -386,7 +387,7 @@ class LyricsSearchChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.theme;
     final name = [title.trim(), artist.trim()].where((x) => x.isNotEmpty).join(' - ');
-    TextStyle s(Color c) => TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c, letterSpacing: -0.28, height: 18 / 14);
+    TextStyle s(Color c) => TextStyle(fontFamily: 'SUIT', fontSize: 14, fontWeight: FontWeight.w700, color: c, letterSpacing: -0.28, height: 18 / 14);
     return Align(
       alignment: Alignment.centerLeft,
       child: Material(
@@ -412,75 +413,112 @@ class LyricsSearchChip extends StatelessWidget {
 }
 
 
-/// "클립보드에서 붙여넣기": appears once the clipboard holds text (after copying lyrics in the browser
-/// or another app) and puts it into [controller]. `hasStrings` does not trigger iOS's paste prompt;
-/// the text itself is read only when the button is tapped.
-class ClipboardPasteChip extends StatefulWidget {
+/// The lyrics field of "노래 추가" and "노래·가사 수정" (Figma): "가사" with the how-to link, the lyrics
+/// search chip, the 226px box with the clipboard bar inside while it is empty, and what was recognised.
+class LyricsInput extends StatelessWidget {
   final TextEditingController controller;
-  final VoidCallback? onPasted;
-  const ClipboardPasteChip({super.key, required this.controller, this.onPasted});
-  @override
-  State<ClipboardPasteChip> createState() => _ClipboardPasteChipState();
-}
+  final bool showSearch;
+  final String searchTitle, searchArtist;
+  final VoidCallback onSearch, onChanged;
+  const LyricsInput({
+    super.key,
+    required this.controller,
+    required this.showSearch,
+    required this.searchTitle,
+    required this.searchArtist,
+    required this.onSearch,
+    required this.onChanged,
+  });
 
-class _ClipboardPasteChipState extends State<ClipboardPasteChip> with WidgetsBindingObserver {
-  bool _has = false;
+  static const _info = Color(0xFF217CF9); // bg/informative/solid
+  static const _placeholder = Color(0xFFB0B3BA); // fg/placeholder
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _check();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _check();
-  }
-
-  Future<void> _check() async {
-    bool has;
-    try {
-      has = await Clipboard.hasStrings();
-    } catch (_) {
-      has = false;
-    }
-    if (mounted && has != _has) setState(() => _has = has);
-  }
+  static TextStyle _s(double size, FontWeight w, Color c, double ls, double h) =>
+      TextStyle(fontFamily: 'SUIT', fontSize: size, fontWeight: w, color: c, letterSpacing: ls, height: h / size);
 
   Future<void> _paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
-    if (!mounted || text.isEmpty) return;
-    widget.controller.text = PageLyrics.lrc(text) ?? text;
-    widget.onPasted?.call();
-    _check();
+    if (text.isEmpty) return;
+    controller.text = PageLyrics.lrc(text) ?? text;
+    onChanged();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_has) return const SizedBox();
     final t = context.theme;
-    return Material(
-      color: t.surface,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: _paste,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 9, 14, 9),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.content_paste_rounded, size: 16, color: t.textPrimary),
-            const SizedBox(width: 6),
-            Text(tr('클립보드에서 붙여넣기'), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: t.textPrimary)),
+    final hasLyrics = controller.text.trim().isNotEmpty;
+    // Timestamps such as [00:13.04] are recognised by themselves; no switch to set.
+    final type = hasLyrics ? LRCParser.parse(controller.text).type : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(tr('가사'), style: _s(12, FontWeight.w700, t.textTertiary, -0.24, 16)),
+          InkWell(
+            onTap: () => showLyricsGuide(context),
+            child: Text(tr('가사는 어떻게 불러오나요?'),
+                style: _s(12, FontWeight.w700, t.textPrimary, -0.24, 16).copyWith(decoration: TextDecoration.underline)),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        if (showSearch) ...[
+          LyricsSearchChip(title: searchTitle, artist: searchArtist, onTap: onSearch),
+          const SizedBox(height: 6),
+        ],
+        Container(
+          height: 226,
+          decoration: BoxDecoration(border: Border.all(color: t.stroke), borderRadius: BorderRadius.circular(10)),
+          child: Column(children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  controller: controller,
+                  expands: true,
+                  maxLines: null,
+                  minLines: null,
+                  textAlignVertical: TextAlignVertical.top,
+                  autocorrect: false,
+                  onChanged: (_) => onChanged(),
+                  style: _s(14, FontWeight.w400, t.textPrimary, -0.21, 18),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: false,
+                    contentPadding: EdgeInsets.zero,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: tr('이곳에 가사를 붙여넣어 주세요.'),
+                    hintStyle: _s(14, FontWeight.w400, _placeholder, -0.21, 18),
+                  ),
+                ),
+              ),
+            ),
+            if (!hasLyrics)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                child: InkWell(
+                  onTap: _paste,
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: t.stroke))),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.content_paste_rounded, size: 18, color: t.textPrimary),
+                      const SizedBox(width: 4),
+                      Text(tr('클립보드에서 붙여넣기'), style: _s(14, FontWeight.w700, t.textPrimary, -0.28, 18)),
+                    ]),
+                  ),
+                ),
+              ),
           ]),
         ),
-      ),
-    );
+        if (type != null) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            const Icon(Icons.check, size: 16, color: _info),
+            const SizedBox(width: 2),
+            Text(type == LyricsType.synced ? tr('싱크 가사를 인식했어요') : tr('가사를 인식했어요'),
+                style: _s(12, FontWeight.w700, _info, -0.24, 16)),
+          ]),
+        ],
+      ]);
   }
 }
