@@ -50,7 +50,13 @@ void main() {
       } else {
         target = album.first;
       }
+      final y = tester.getTopLeft(target).dy;
       await tester.tap(target, warnIfMissed: false);
+      // While the player slides over it, the home keeps its height: the album does not drop.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.getTopLeft(target).dy, moreOrLessEquals(y, epsilon: 0.5));
+      expect(find.text('홈'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       expect(m.libraryPath.single, isA<PlayerRoute>());
       expect(find.text('음악 앱에서 노래를 재생하고\nVinylo로 돌아오세요'), findsOneWidget);
