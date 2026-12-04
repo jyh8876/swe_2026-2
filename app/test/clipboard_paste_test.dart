@@ -18,15 +18,13 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final m = AppModel.test(
       collection: CollectionSnapshot(),
-      settings: AppSettings()
-        ..hasOnboarded = true
-        ..addFlow = AddFlow.form,
+      settings: AppSettings()..hasOnboarded = true,
       prefs: await SharedPreferences.getInstance(),
       baseDir: Directory.systemTemp.createTempSync(),
     );
     await t.pumpWidget(LyricsTranslatorApp(model: m));
     await t.pumpAndSettle();
-    m.openAdd();
+    m.push(AddRoute(AddSongDraft()));
     await t.pumpAndSettle();
     return m;
   }

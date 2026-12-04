@@ -16,8 +16,8 @@ import 'covers.dart';
 import 'library.dart';
 import 'spotify_library.dart';
 
-/// FG-02 Song search (노래 추가 방식 New). Songs with a page on LRCLIB come first, iTunes results
-/// below. Picking one opens the add screen with its title and artist; its "가사 검색" leads to the
+/// FG-02 Song search. Results follow iTunes' order (the well-known recording first); songs with a
+/// page on LRCLIB carry the "가사 있음" badge. Picking one opens the add screen with its title and artist; its "가사 검색" leads to the
 /// LRCLIB page or the web search, where the user takes the lyrics. The app fetches no lyrics.
 class SearchView extends StatefulWidget {
   final String initialQuery;
@@ -274,8 +274,7 @@ class _SearchViewState extends State<SearchView> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         for (final c in demo) _demoRow(c),
-        for (final h in r.withLyrics) _hitRow(h),
-        for (final h in r.others) _hitRow(h),
+        for (final h in r.hits) _hitRow(h),
       ],
     );
   }

@@ -145,8 +145,6 @@ class AppSettings {
   /// The player's repeat button: at the end of the song it starts over instead of stopping.
   bool repeatSong = false;
 
-  /// How "노래 추가" works (My page → 노래 추가 방식).
-  AddFlow addFlow = AddFlow.search;
 
   /// Which set of defaults these settings were saved with; see [defaultsNow].
   int defaults = defaultsNow;
@@ -185,7 +183,6 @@ class AppSettings {
         'showTranslation': showTranslation,
         'showReading': showReading,
         'repeatSong': repeatSong,
-        'addFlow': addFlow.name,
         'defaults': defaults,
         'connectedSources': connectedSources.map((s) => s.name).toList(),
         'account': account?.toJson(),
@@ -211,7 +208,6 @@ class AppSettings {
     s.showTranslation = j['showTranslation'] != false;
     s.showReading = j['showReading'] == true;
     s.repeatSong = j['repeatSong'] == true;
-    s.addFlow = AddFlow.values.firstWhere((e) => e.name == j['addFlow'], orElse: () => AddFlow.search);
     // Nothing saved yet (a new install) has nothing to migrate.
     s.defaults = (j['defaults'] as num?)?.toInt() ?? (j.isEmpty ? defaultsNow : 0);
     s.connectedSources = ((j['connectedSources'] as List?) ?? const [])
@@ -235,15 +231,6 @@ class AppSettings {
 /// How the home shows the collection, in the order of the folding button next to "노래 추가".
 /// The stack is the default.
 enum LibraryLayout { stack, carousel, grid, list }
-
-/// How "노래 추가" works: [form] opens the add screen at once; [search] starts with the song search.
-enum AddFlow {
-  form('Old'),
-  search('New');
-
-  final String label;
-  const AddFlow(this.label);
-}
 
 /// Bottom tabs (Notion "홈화면 하단 바"): library, quiz, saved phrases, my page.
 enum AppTab { library, quiz, phrases, my }
@@ -450,20 +437,16 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "+ 노래 추가": the song search, or straight to the add screen in the old flow, pre-filled when
-  /// the track is known. A song already in the collection opens its LP. [replace] starts a new path.
+  /// "+ 노래 추가": the song search, with the track's names searched when it is known
+  /// (recommendation, now playing). A song already in the collection opens its LP. [replace]
+  /// starts a new path.
   void openAdd([TrackKey? track, bool replace = false]) {
     final existing = track == null ? null : collection.existingSong(track);
-    final Route r;
-    if (existing != null) {
-      r = PlayerRoute(existing.id);
-    } else if (settings.addFlow == AddFlow.search) {
-      r = track == null
-          ? const SearchRoute()
-          : SearchRoute('${TrackNormalizer.cleanTitle(track.title)} ${TrackNormalizer.primaryArtist(track.artist)}'.trim(), track);
-    } else {
-      r = AddRoute(track == null ? AddSongDraft() : AddSongDraft.forTrack(track));
-    }
+    final Route r = existing != null
+        ? PlayerRoute(existing.id)
+        : track == null
+            ? const SearchRoute()
+            : SearchRoute('${TrackNormalizer.cleanTitle(track.title)} ${TrackNormalizer.primaryArtist(track.artist)}'.trim(), track);
     replace ? setPath([r]) : push(r);
   }
 
@@ -499,7 +482,7 @@ class AppModel extends ChangeNotifier {
       case 'search':
         selectedTab = AppTab.library;
         final q = uri.queryParameters['q'] ?? '';
-        libraryPath = [settings.addFlow == AddFlow.search ? SearchRoute(q) : AddRoute(AddSongDraft()..title = q)];
+        libraryPath = [SearchRoute(q)];
       case 'add':
         selectedTab = AppTab.library;
         libraryPath = [AddRoute(AddSongDraft())];

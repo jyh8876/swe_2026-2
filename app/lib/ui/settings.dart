@@ -86,37 +86,6 @@ class _SettingsViewState extends State<SettingsView> {
                 _nav(tr('내 컬렉션 자랑하기'), () => showShareCard(context)),
               ]),
           ],
-          // Old: the add screen at once. New: the song search first.
-          _section(tr('노래 추가 방식'), [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<AddFlow>(
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    selectedBackgroundColor: t.accent,
-                    selectedForegroundColor: t.onAccent,
-                    foregroundColor: t.textSecondary,
-                    side: BorderSide(color: t.stroke),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                  segments: [
-                    for (final f in AddFlow.values) ButtonSegment(value: f, label: Text(f.label, style: const TextStyle(fontSize: 13))),
-                  ],
-                  selected: {s.addFlow},
-                  onSelectionChanged: (v) => model.updateSettings((x) => x.addFlow = v.first),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Text(
-                s.addFlow == AddFlow.search ? tr('노래를 먼저 검색하고 골라서 추가해요') : tr('제목과 아티스트를 직접 입력해서 추가해요'),
-                style: TextStyle(fontSize: 12, color: t.textTertiary),
-              ),
-            ),
-          ]),
           _section(tr('테마'), [
             ListTile(
               title: Text(tr('배경'), style: TextStyle(color: t.textPrimary)),

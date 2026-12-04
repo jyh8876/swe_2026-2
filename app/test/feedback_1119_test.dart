@@ -8,7 +8,7 @@ import 'package:lyrics_translator/core/lyrics.dart';
 import 'package:lyrics_translator/core/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Feedback 11/19 (1차 테스트): add flow without the search step, per-song 발음.
+// Feedback 11/19 (1차 테스트): adding a known track, per-song 발음.
 void main() {
   Future<AppModel> model(CollectionSnapshot snap, {bool reading = true}) async {
     SharedPreferences.setMockInitialValues({});
@@ -16,24 +16,23 @@ void main() {
         collection: snap,
         settings: AppSettings()
           ..hasOnboarded = true
-          ..addFlow = AddFlow.form
           ..showReading = reading,
         prefs: await SharedPreferences.getInstance(),
         baseDir: Directory.systemTemp.createTempSync());
   }
 
-  test('#3/#10 a recommended track opens the add screen with title and artist in their own fields', () async {
+  test('#3/#10 a recommended track opens the search for its title and main artist', () async {
     final m = await model(CollectionSnapshot());
-    m.openAdd(const TrackKey(title: 'Count on Me', artist: 'Bruno Mars, Someone', duration: 197));
-    final route = m.libraryPath.last as AddRoute;
-    expect(route.draft.title, 'Count on Me');
-    expect(route.draft.artist, 'Bruno Mars');
-    expect(route.draft.duration, 197);
+    const track = TrackKey(title: 'Count on Me', artist: 'Bruno Mars, Someone', duration: 197);
+    m.openAdd(track);
+    final route = m.libraryPath.last as SearchRoute;
+    expect(route.prefill, 'Count on Me Bruno Mars');
+    expect(route.hint, track);
 
-    // "+ 노래 추가" goes straight to an empty add screen.
+    // "+ 노래 추가" opens an empty search.
     m.setPath([]);
     m.openAdd();
-    expect((m.libraryPath.single as AddRoute).draft.title, '');
+    expect((m.libraryPath.single as SearchRoute).prefill, '');
   });
 
   test('#3 a track already in the collection opens its LP instead', () async {
