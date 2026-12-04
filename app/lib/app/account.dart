@@ -135,12 +135,15 @@ class AccountApi {
   /// Signs in with a Google ID token or Apple identity token: creates or updates the user and
   /// returns a session. [name] is sent when Apple gave one (only on the first sign-in);
   /// [country] is the device region (2 letters).
-  Future<AccountSession> register(String idToken, {String? name, String? country}) async {
-    final j = await _send('POST', '/v1/me', idToken, {'name': ?name, 'country': ?country});
+  Future<AccountSession> register(String idToken, {String? name, String? country, String? musicApp}) async {
+    final j = await _send('POST', '/v1/me', idToken, {'name': ?name, 'country': ?country, 'musicApp': ?musicApp});
     final s = j?['session'];
     if (s is! Map || s['token'] is! String || s['expiresAt'] is! num) throw const AccountApiException('no session');
     return AccountSession(s['token'] as String, DateTime.fromMillisecondsSinceEpoch((s['expiresAt'] as num).toInt() * 1000));
   }
+
+  /// The music app the user listens with ([MusicService.id]), or null when they clear it.
+  Future<void> setMusicApp(String token, String? musicApp) => _send('PATCH', '/v1/me', token, {'musicApp': musicApp});
 
   /// Deletes everything of the user on the server. For Apple, [authorizationCode] lets the server
   /// revoke the Apple tokens as App Store guideline 5.1.1(v) requires.

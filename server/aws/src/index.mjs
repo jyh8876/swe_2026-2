@@ -188,6 +188,7 @@ async function signIn(event, now) {
     email: p.email,
     nickname,
     country: fields.country,
+    musicApp: fields.musicApp,
     age14Confirmed: fields.age14Confirmed,
     termsAgreedAt: fields.termsAgreed ? new Date(now).toISOString() : null,
   }, now);

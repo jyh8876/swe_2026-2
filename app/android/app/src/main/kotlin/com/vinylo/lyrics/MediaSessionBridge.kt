@@ -69,7 +69,7 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
                     }
                     result.success(null)
                 }
-                "playFromSearch" -> playFromSearch(call.argument<String>("query") ?: "", call.argument<String>("package"), result)
+                "playFromSearch" -> playFromSearch(call.argument<String>("query") ?: "", call.argument<String>("package"), call.argument<Boolean>("only") == true, result)
                 "artwork" -> result.success(artwork(call.argument<String>("title")))
                 else -> result.notImplemented()
             }
@@ -209,13 +209,14 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
     /**
      * Asks a music app to find and play [query] ("artist title"), the request voice assistants use.
      * The followed session is asked first; otherwise the app [pkg] (the last one used), then
-     * Spotify, then any app.
+     * Spotify, then any app. With [only] (the app the user chose) no other app is tried: when it
+     * cannot play from a search it is just opened ("opened"), for the user to find the song there.
      */
     private companion object {
         const val SPOTIFY = "com.spotify.music"
     }
 
-    private fun playFromSearch(query: String, pkg: String?, result: MethodChannel.Result) {
+    private fun playFromSearch(query: String, pkg: String?, only: Boolean, result: MethodChannel.Result) {
         val c = current
         if (c != null && (pkg == null || c.packageName == pkg) &&
             (c.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_SEARCH != 0L) {
@@ -223,7 +224,8 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
             return result.success("session")
         }
         val target = pkg ?: c?.packageName
-        for (p in listOf(target, SPOTIFY, null).distinct()) {
+        val tries = if (only && pkg != null) listOf(pkg) else listOf(target, SPOTIFY, null).distinct()
+        for (p in tries) {
             val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
                 .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
                 .putExtra(SearchManager.QUERY, query)
@@ -234,6 +236,14 @@ class MediaSessionBridge(private val context: Context, messenger: BinaryMessenge
                 return result.success("intent")
             } catch (_: ActivityNotFoundException) {
             }
+        }
+        if (only && pkg != null) {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return result.success("opened")
+            }
+            return result.error("not_installed", "$pkg is not installed", null)
         }
         result.error("no_app", "no music app can play from search", null)
     }

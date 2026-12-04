@@ -13,6 +13,7 @@ import '../core/collection.dart';
 import '../core/llm.dart';
 import '../core/lyrics.dart';
 import '../core/models.dart';
+import '../core/music_service.dart';
 import '../core/playback.dart';
 import '../core/quiz.dart';
 import '../core/recommend.dart';
@@ -66,7 +67,10 @@ class PlayerRoute extends Route {
 
   /// Opens the timing (sync) menu right away (song menu → "싱크 맞추기").
   final bool openTiming;
-  const PlayerRoute(this.songID, {this.openTiming = false});
+
+  /// Opened by tapping the album on the home: the song starts too (see [AppModel.startFromHome]).
+  final bool play;
+  const PlayerRoute(this.songID, {this.openTiming = false, this.play = false});
 }
 
 /// Tracks of a Spotify playlist, saved album or the liked songs.
@@ -168,6 +172,17 @@ class AppSettings {
   AccentColor accent = AccentColor.mint;
   LibraryLayout libraryLayout = LibraryLayout.stack;
 
+  /// Stack design trial (My page → 스택 디자인): where the front song's names go, and where its
+  /// featured lyric line goes (or none).
+  StackInfo stackInfo = StackInfo.bottomRight;
+  StackLyric stackLyric = StackLyric.none;
+
+  /// Stack trial: the settled front album slides out to the right.
+  bool stackLift = true;
+
+  /// The music app the user mostly listens with ([MusicService.id]); null until chosen.
+  String? musicService;
+
   EngineConfig get engineConfig => EngineConfig(
       vinyloURL: vinyloURL, vinyloModel: vinyloModel, gatewayURL: gatewayURL, gatewayModel: gatewayModel, claudeModel: claudeModel);
 
@@ -194,6 +209,10 @@ class AppSettings {
         'themeBase': themeBase.name,
         'accent': accent.name,
         'libraryLayout': libraryLayout.name,
+        'stackInfo': stackInfo.name,
+        'stackLyric': stackLyric.name,
+        'stackLift': stackLift,
+        'musicService': musicService,
       };
 
   static AppSettings fromJson(Map j) {
@@ -224,6 +243,10 @@ class AppSettings {
     s.themeBase = ThemeBase.values.firstWhere((e) => e.name == j['themeBase'], orElse: () => ThemeBase.light);
     s.accent = AccentColor.values.firstWhere((e) => e.name == j['accent'], orElse: () => AccentColor.mint);
     s.libraryLayout = LibraryLayout.values.firstWhere((e) => e.name == j['libraryLayout'], orElse: () => LibraryLayout.stack);
+    s.stackInfo = StackInfo.values.firstWhere((e) => e.name == j['stackInfo'], orElse: () => StackInfo.bottomRight);
+    s.stackLyric = StackLyric.values.firstWhere((e) => e.name == j['stackLyric'], orElse: () => StackLyric.none);
+    s.stackLift = j['stackLift'] as bool? ?? true;
+    s.musicService = MusicService.byId(j['musicService'] as String?)?.id;
     return s;
   }
 }
@@ -231,6 +254,13 @@ class AppSettings {
 /// How the home shows the collection, in the order of the folding button next to "노래 추가".
 /// The stack is the default.
 enum LibraryLayout { stack, carousel, grid, list }
+
+/// Stack trial: the front song's names at the bottom right or the top left.
+enum StackInfo { bottomRight, topLeft }
+
+/// Stack trial: the front song's featured lyric line, one long line, at the bottom right, across
+/// the middle at the bottom, or none.
+enum StackLyric { none, bottomRight, center }
 
 /// Bottom tabs (Notion "홈화면 하단 바"): library, quiz, saved phrases, my page.
 enum AppTab { library, quiz, phrases, my }
@@ -781,6 +811,19 @@ class AppModel extends ChangeNotifier {
   }();
   static const _trackSongsKey = 'track.songs.v1';
 
+  /// [snap] plays [song]: remember its track id, and take the music app's length when ours is off.
+  void _linkPlaying(Song song, PlaybackSnapshot snap) {
+    final id = snap.trackID;
+    if (id != null && _trackSongs[id] != song.id) {
+      _trackSongs[id] = song.id;
+      prefs.setString(_trackSongsKey, jsonEncode(_trackSongs));
+    }
+    final d = snap.track.duration;
+    if (d != null && d > 0 && (song.duration == null || (song.duration! - d).abs() > TrackMatcher.durationTolerance)) {
+      _mutate((c) => c.updateSong(song.id, (x) => x.duration = d));
+    }
+  }
+
   void _learnTrackID(PlaybackSnapshot snap) {
     final id = snap.trackID;
     final known = id == null ? null : _trackSongs[id];
@@ -801,7 +844,8 @@ class AppModel extends ChangeNotifier {
     final learned = snap.trackID == null ? null : _trackSongs[snap.trackID];
     // A remembered song that was deleted no longer counts.
     if (learned != null && collection.song(learned) != null) return learned == song.id;
-    return TrackMatcher.matches(song.trackKey, snap.track);
+    return TrackMatcher.matches(song.trackKey, snap.track) ||
+        TrackMatcher.looselyMatches(song.trackKey, snap.track, collection.songs.map((s) => s.trackKey));
   }
 
   /// The user connected Spotify (optional since 0.11.0): songs then start in the Spotify app.
@@ -840,7 +884,7 @@ class AppModel extends ChangeNotifier {
     if (accountApi.isConfigured) {
       final token = r.idToken;
       if (token == null) throw const AccountApiException('no ID token');
-      final session = await accountApi.register(token, name: r.account.name, country: _deviceCountry);
+      final session = await accountApi.register(token, name: r.account.name, country: _deviceCountry, musicApp: settings.musicService);
       await secureStore.set(session.encode(), SecretKey.vinyloSession);
     }
     updateSettings((s) => s.account = r.account);
@@ -852,6 +896,67 @@ class AppModel extends ChangeNotifier {
     if (settings.account?.provider == 'google') await GoogleAuth.signOut();
     await secureStore.delete(SecretKey.vinyloSession);
     updateSettings((s) => s.account = null);
+  }
+
+  // ── The music app the user listens with ──
+
+  MusicService? get musicService => MusicService.byId(settings.musicService);
+
+  /// The choices for this phone's country (KR: YouTube Music, Spotify, Melon, Apple Music + more).
+  (List<MusicService>, List<MusicService>) get musicServiceChoices => MusicService.choices(_deviceCountry, language: settings.uiLanguage);
+
+  /// Chooses the music app; kept on the server for a signed-in user (for the team's statistics).
+  void setMusicService(MusicService? s) {
+    updateSettings((x) => x.musicService = s?.id);
+    _toServer((api, token) => api.setMusicApp(token, s?.id));
+  }
+
+  /// iOS plays in Vinylo only with Apple Music: chosen, or not chosen and Apple Music connected.
+  Future<bool> get _playsInApp async {
+    final s = musicService;
+    if (s != null && s != MusicService.appleMusic) return false;
+    return attachMusicApp();
+  }
+
+  /// Home → album → lyrics. The song starts where Vinylo can start it, unless it is already the
+  /// one in the music app: Apple Music on iOS at once; on Android the chosen app (or the last one
+  /// used) a second after the lyrics are up, since an app that is not running comes to the front.
+  /// Returns true when the user has to start it in their music app (iOS, any other app).
+  Future<bool> startFromHome(Song song) async {
+    if (isNowPlaying(song)) return false;
+    if (isIOS) {
+      if (!await _playsInApp) return true;
+      await playSong(song);
+      return false;
+    }
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (!isNowPlaying(song)) await playSong(song);
+    return false;
+  }
+
+  /// iOS, any other app: opens [song]'s search in the chosen app. Without a search link (Melon,
+  /// Genie, FLO) the name goes on the clipboard and the app opens; the web search is the last way.
+  Future<void> openInMusicService(Song song, MusicService s) async {
+    final q = searchQuery(song);
+    Future<bool> open(Uri? u) async {
+      if (u == null) return false;
+      try {
+        await Links.open(u);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (await open(s.searchLink(q))) return;
+    if (s.appLink != null) {
+      await Clipboard.setData(ClipboardData(text: q));
+      if (await open(s.appLink)) {
+        showBanner(AppBanner(tr('곡 이름을 복사했어요. {0}에서 붙여넣어 검색해 주세요.', [tr(s.label)])));
+        return;
+      }
+    }
+    if (!await open(s.webSearch(q))) showBanner(AppBanner(tr('음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.')));
   }
 
   // ── Server sync (metadata only: no lyrics, translations or covers) ──
@@ -1218,7 +1323,13 @@ class AppModel extends ChangeNotifier {
         return;
       }
       _pendingStart = _PendingStart(song.id, at, DateTime.now());
-      final err = await app.playFromSearch(searchQuery(song), package: _lastMusicPackage);
+      // The app the user chose, and only that one; otherwise the last one used.
+      final chosen = musicService?.androidPackage;
+      final err = await app.playFromSearch(searchQuery(song), package: chosen ?? _lastMusicPackage, only: chosen != null, opened: () {
+        _pendingStart = null;
+        Clipboard.setData(ClipboardData(text: searchQuery(song)));
+        showBanner(AppBanner(tr('곡 이름을 복사했어요. {0}에서 붙여넣어 검색해 주세요.', [tr(musicService!.label)])));
+      });
       if (err != null) fail(err);
     } catch (e) {
       fail('$e');
@@ -1286,8 +1397,11 @@ class AppModel extends ChangeNotifier {
       final song = collection.song(p.songID);
       if (song == null || DateTime.now().difference(p.at) > const Duration(seconds: 20)) {
         _pendingStart = null;
-      } else if (TrackMatcher.matches(song.trackKey, snap.track)) {
+      } else if (TrackMatcher.sameNames(song.trackKey, snap.track)) {
+        // The song the app asked for: it is this song whatever length the music app's release
+        // has. Its id and length are kept so the lyrics follow it from now on.
         _pendingStart = null;
+        _linkPlaying(song, snap);
         if (p.position > 1) from.seek(p.position);
       }
     }

@@ -349,9 +349,10 @@ class _MainTabViewState extends State<MainTabView>
       CoverSelectRoute(:final draft) => CoverSelectView(draft: draft),
       TranslatingRoute(:final songID) => TranslatingView(songID: songID),
       SavedRoute(:final songID) => SavedView(songID: songID),
-      PlayerRoute(:final songID, :final openTiming) => PlayerView(
+      PlayerRoute(:final songID, :final openTiming, :final play) => PlayerView(
         songID: songID,
         openTiming: openTiming,
+        play: play,
       ),
       SpotifyListRoute(:final list) => SpotifyTracksView(list: list),
     };

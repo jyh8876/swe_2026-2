@@ -29,6 +29,14 @@ void main() {
   testWidgets('first run walks start → AI intro → later, then shows the tabs', (tester) async {
     final m = await model();
     await tester.pumpWidget(LyricsTranslatorApp(model: m));
+    // First the music app: choosing one keeps it and turns "나중에 고를게요" into "다음".
+    expect(find.text('어떤 음악 앱으로\n노래를 들으세요?'), findsOneWidget);
+    expect(find.text('나중에 고를게요'), findsOneWidget);
+    await tester.tap(find.text('Spotify'));
+    await tester.pump();
+    expect(m.settings.musicService, 'spotify');
+    await tester.tap(find.text('다음'));
+    await settleRoute(tester);
     expect(find.text('SPIN IT. READ IT. KEEP IT.'), findsOneWidget);
     await tester.tap(find.text('시작하기'));
     await tester.pumpAndSettle();

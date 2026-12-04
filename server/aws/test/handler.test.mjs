@@ -89,6 +89,10 @@ test('session tokens work for later calls; sign-in itself needs Google or Apple'
   const r = await call('PATCH', '/v1/me', { tok: googleSession, body: { nickname: 'Gee', country: 'JP' } });
   assert.equal(r.json.user.nickname, 'Gee');
   assert.equal((await call('PATCH', '/v1/me', { tok: googleSession, body: { country: 'Japan' } })).status, 400);
+  // The music app the user listens with: one of the app's choices, or null to clear it.
+  assert.equal((await call('PATCH', '/v1/me', { tok: googleSession, body: { musicApp: 'melon' } })).json.user.musicApp, 'melon');
+  assert.equal((await call('PATCH', '/v1/me', { tok: googleSession, body: { musicApp: 'vibe' } })).status, 400);
+  assert.equal((await call('PATCH', '/v1/me', { tok: googleSession, body: { musicApp: null } })).json.user.musicApp, null);
 });
 
 test('songs keep metadata only; lyrics and foreign artwork are refused', async () => {

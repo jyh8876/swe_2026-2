@@ -70,6 +70,13 @@
     <queries>
         <!-- Spotify, and music apps that can "play from search" (starting a song in another app). -->
         <package android:name="com.spotify.music"/>
+        <!-- The music apps the user can choose (My page → 주로 쓰는 음악 앱), to open them. -->
+        <package android:name="com.google.android.apps.youtube.music"/>
+        <package android:name="com.iloen.melon"/>
+        <package android:name="com.apple.android.music"/>
+        <package android:name="com.ktmusic.geniemusic"/>
+        <package android:name="skplanet.musicmate"/>
+        <package android:name="com.soundcloud.android"/>
         <intent>
             <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
         </intent>

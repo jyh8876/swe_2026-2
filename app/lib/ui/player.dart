@@ -15,6 +15,7 @@ import 'line_detail.dart';
 import 'player_controls.dart';
 import 'library.dart' show askDelete;
 import 'song_actions.dart';
+import 'music_app_dialog.dart';
 
 /// FG-06 Player · Lyrics, following the UI prototype (Figma 06 플레이어 · 가사 v2):
 /// dark drifting backdrop, lyrics that follow the current line until the user scrolls,
@@ -23,7 +24,10 @@ import 'song_actions.dart';
 class PlayerView extends StatefulWidget {
   final String songID;
   final bool openTiming;
-  const PlayerView({super.key, required this.songID, this.openTiming = false});
+
+  /// Opened from the home's album: the song starts (see [AppModel.startFromHome]).
+  final bool play;
+  const PlayerView({super.key, required this.songID, this.openTiming = false, this.play = false});
   @override
   State<PlayerView> createState() => _PlayerViewState();
 }
@@ -66,6 +70,13 @@ class _PlayerViewState extends State<PlayerView> with TickerProviderStateMixin {
       if (_watched && _model.catchSongEnd(song)) _toTop();
       if (_currentIndex(_model, song, _model.collection.linesFor(id)) != _lastIndex) setState(() {});
     });
+    if (widget.play) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final song = _model.collection.song(id);
+        if (!mounted || song == null) return;
+        if (await _model.startFromHome(song) && mounted) await showMusicAppDialog(context, song);
+      });
+    }
     if (widget.openTiming) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final song = _model.collection.song(id);

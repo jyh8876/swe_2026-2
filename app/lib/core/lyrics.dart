@@ -176,20 +176,43 @@ class TrackMatcher {
   static const durationTolerance = 2.0;
 
   static bool matches(TrackKey a, TrackKey b) {
-    if (TrackNormalizer.normalize(a.title) != TrackNormalizer.normalize(b.title)) return false;
-    final artistA = TrackNormalizer.normalize(TrackNormalizer.primaryArtist(a.artist));
-    final artistB = TrackNormalizer.normalize(TrackNormalizer.primaryArtist(b.artist));
-    if (!(artistA == artistB || artistA.contains(artistB) || artistB.contains(artistA))) return false;
+    if (!sameNames(a, b)) return false;
     if (a.duration != null && b.duration != null) {
       return (a.duration! - b.duration!).abs() <= durationTolerance;
     }
     return true;
   }
 
+  /// Same title and primary artist, whatever the length.
+  static bool sameNames(TrackKey a, TrackKey b) {
+    if (TrackNormalizer.normalize(a.title) != TrackNormalizer.normalize(b.title)) return false;
+    final artistA = TrackNormalizer.normalize(TrackNormalizer.primaryArtist(a.artist));
+    final artistB = TrackNormalizer.normalize(TrackNormalizer.primaryArtist(b.artist));
+    return artistA == artistB || artistA.contains(artistB) || artistB.contains(artistA);
+  }
+
+  /// How far a length may be off when the names match and no other song has them: the length
+  /// from the song search (iTunes, LRCLIB) is often another release of the recording the music
+  /// app plays (a video edit, a remaster), seconds longer or shorter.
+  static const looseShare = 0.15;
+
+  /// The same song with a length from another release: same names, length within [looseShare],
+  /// and no other song in [songs] with these names.
+  static bool looselyMatches(TrackKey song, TrackKey playing, Iterable<TrackKey> songs) {
+    if (!sameNames(song, playing)) return false;
+    final a = song.duration, b = playing.duration;
+    if (a != null && b != null && (a - b).abs() > max(durationTolerance, max(a, b) * looseShare)) return false;
+    return songs.where((s) => sameNames(s, playing)).length == 1;
+  }
+
   /// Finds the collection song for the playing track; retries with a split "Artist - Title" (ONRQ-4).
   static Song? match(TrackKey playing, List<Song> songs) {
     for (final s in songs) {
       if (matches(s.trackKey, playing)) return s;
+    }
+    final keys = [for (final s in songs) s.trackKey];
+    for (final s in songs) {
+      if (looselyMatches(s.trackKey, playing, keys)) return s;
     }
     final split = TrackNormalizer.splitArtistTitle(playing.title);
     if (split != null) {

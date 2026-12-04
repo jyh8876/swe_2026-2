@@ -641,8 +641,8 @@ class MusicApp {
   static Future<void> openAccessSettings() =>
       _channel.invokeMethod('openAccessSettings');
 
-  static Future<void> call(String method, [Map<String, Object?>? args]) =>
-      _channel.invokeMethod(method, args);
+  static Future<Object?> call(String method, [Map<String, Object?>? args]) =>
+      _channel.invokeMethod<Object?>(method, args);
 
   /// The playing track's album art as JPEG, or null. With [title], null also when another track
   /// has started in the meantime.
@@ -730,14 +730,19 @@ class MusicAppSource implements NowPlayingSource {
 
   /// Asks a music app to find and play [query]: the followed app first, then [package], then any.
   /// Returns a message when no app can.
-  Future<String?> playFromSearch(String query, {String? package}) async {
+  /// Asks a music app to play [query]. With [only], just [package] (the app the user chose); when
+  /// it cannot play from a search it is opened and [opened] is called, for the user to search there.
+  Future<String?> playFromSearch(String query, {String? package, bool only = false, void Function()? opened}) async {
     try {
-      await MusicApp.call('playFromSearch', {
+      final how = await MusicApp.call('playFromSearch', {
         'query': query,
         'package': package,
+        'only': only,
       });
+      if (how == 'opened') opened?.call();
       return null;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      if (e.code == 'not_installed') return tr('고른 음악 앱이 이 폰에 없어요. 마이페이지에서 음악 앱을 바꿔 주세요.');
       return tr('이 곡을 틀어 줄 음악 앱을 찾지 못했어요. 음악 앱에서 직접 재생해 주세요.');
     }
   }
@@ -758,7 +763,7 @@ class MusicAppSource implements NowPlayingSource {
   void dispose() {
     _sub?.cancel();
     _controller.close();
-    MusicApp.call('stop').catchError((_) {});
+    MusicApp.call('stop').catchError((_) => null);
   }
 }
 

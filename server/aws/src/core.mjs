@@ -270,8 +270,15 @@ export function quizInput(level, body) {
   return { level: l, score: Math.round(score), completedAt: iso(body.completedAt, 'completedAt') };
 }
 
+/** The music apps the app offers (lib/core/music_service.dart, MusicService.id). */
+export const MUSIC_APPS = ['youtube_music', 'spotify', 'melon', 'apple_music', 'genie', 'flo', 'soundcloud'];
+
 export function profileInput(body) {
   const out = {};
+  if ('musicApp' in body) {
+    if (body.musicApp != null && !MUSIC_APPS.includes(body.musicApp)) throw new InputError(`musicApp must be one of ${MUSIC_APPS.join(', ')}`);
+    out.musicApp = body.musicApp ?? null;
+  }
   if ('nickname' in body) out.nickname = str(body.nickname, 40, 'nickname');
   if ('country' in body) {
     const c = str(body.country, 2, 'country');

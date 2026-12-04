@@ -11,6 +11,7 @@ import '../app/theme.dart';
 import '../core/llm.dart';
 import 'components.dart';
 import 'gemini_key_guide_graphic.dart';
+import 'music_service_picker.dart';
 
 // Figma "00 온보딩" (런처 아이콘 section) and "온보딩 - API 키 연결" (00-1 to 00-4):
 // start → sign in → what the AI does → how to get a Gemini key → paste it → connected.
@@ -38,18 +39,37 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       },
       child: Navigator(
         key: _nav,
-        onGenerateRoute: (_) => MaterialPageRoute(
-          builder: (_) => OnboardingStart(onSignedIn: () => _push(_aiIntro()), onSkip: () => _push(_aiIntro())),
-        ),
+        // First the music app the user listens with (to be designed further), then sign-in.
+        onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => OnboardingMusicApp(onNext: () => _push(_start()))),
       ),
     );
   }
+
+  Widget _start() => OnboardingStart(onSignedIn: () => _push(_aiIntro()), onSkip: () => _push(_aiIntro()));
 
   Widget _aiIntro() => OnboardingAIIntro(onConnect: () => _push(_keyGuide()), onLater: _finish);
 
   Widget _keyGuide() => OnboardingKeyGuide(onHaveKey: () => _push(_keyEntry()));
 
   Widget _keyEntry() => OnboardingKeyEntry(onConnected: () => _push(OnboardingConnected(onStart: _finish)));
+}
+
+// ─────────────── 음악 앱 고르기 (first; to be designed further) ───────────────
+
+class OnboardingMusicApp extends StatelessWidget {
+  final VoidCallback onNext;
+  const OnboardingMusicApp({super.key, required this.onNext});
+
+  @override
+  Widget build(BuildContext context) {
+    final model = context.model;
+    return _Step(
+      title: tr('어떤 음악 앱으로\n노래를 들으세요?'),
+      subtitle: tr('앨범을 누르면 이 앱에서 노래를 틀어요'),
+      body: [MusicServiceChooser(value: model.musicService, onChanged: model.setMusicService)],
+      primary: PrimaryButton(model.musicService == null ? tr('나중에 고를게요') : tr('다음'), onPressed: onNext),
+    );
+  }
 }
 
 // ─────────────── 00 시작 ───────────────

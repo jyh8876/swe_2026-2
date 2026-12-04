@@ -5,7 +5,7 @@ privacy policy draft (Notion, week of 11/19):
 
 | Kept | Fields |
 |---|---|
-| users | userId, provider, providerSub (Google or Apple id), email, nickname, country, age14Confirmed, termsAgreedAt, createdAt, lastLoginAt |
+| users | userId, provider, providerSub (Google or Apple id), email, nickname, country, musicApp (the music app the user chose), age14Confirmed, termsAgreedAt, createdAt, lastLoginAt |
 | songs | songId, title, artist, appleMusicId or isrc, artworkUrl (Apple Music / Spotify image URL only), addedAt |
 | quiz progress | songId, level 1 to 5, best score, completedAt |
 | conquered | songId, conqueredAt, bonusCoinGiven |
@@ -26,9 +26,9 @@ the other calls take the session token (or a fresh Google/Apple token).
 
 | Route | What it does |
 |---|---|
-| `POST /v1/me` | Sign in. Body (all optional): `name` (Apple gives it once), `nickname`, `country` (2 letters), `age14Confirmed`, `termsAgreed: true`. Returns `{user, session: {token, expiresAt}}` |
+| `POST /v1/me` | Sign in. Body (all optional): `name` (Apple gives it once), `nickname`, `country` (2 letters), `musicApp` (youtube_music, spotify, melon, apple_music, genie, flo, soundcloud), `age14Confirmed`, `termsAgreed: true`. Returns `{user, session: {token, expiresAt}}` |
 | `GET /v1/me` | The user |
-| `PATCH /v1/me` | Change `nickname`, `country`, `age14Confirmed`, `termsAgreed` |
+| `PATCH /v1/me` | Change `nickname`, `country`, `musicApp` (null clears it), `age14Confirmed`, `termsAgreed` |
 | `DELETE /v1/me` | Deletes everything of the user (App Store 5.1.1(v)). Apple: body `{authorizationCode}` so Apple tokens are revoked |
 | `GET /v1/sync` | Everything of the user at once (restore on a new phone) |
 | `PUT /v1/songs/{songId}` | Song metadata: `title`, `artist`, `appleMusicId`, `isrc`, `artworkUrl`, `addedAt` |

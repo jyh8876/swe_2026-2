@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'music_service_picker.dart';
 import '../app/account.dart';
 import '../app/app_model.dart';
 import '../app/i18n.dart';
@@ -86,6 +87,17 @@ class _SettingsViewState extends State<SettingsView> {
                 _nav(tr('내 컬렉션 자랑하기'), () => showShareCard(context)),
               ]),
           ],
+          // A trial for the team's survey: where the stack shows the front song, and whether it shows
+          // a lyric line.
+          _section(tr('스택 디자인 (실험)'), [
+            _choice<bool>(t, tr('앞으로 나오기'), s.stackLift, {true: tr('켜기'), false: tr('끄기')},
+                (v) => model.updateSettings((x) => x.stackLift = v)),
+            _choice<StackInfo>(t, tr('곡 정보'), s.stackInfo, {StackInfo.bottomRight: tr('오른쪽 아래'), StackInfo.topLeft: tr('왼쪽 위')},
+                (v) => model.updateSettings((x) => x.stackInfo = v)),
+            _choice<StackLyric>(t, tr('대표 가사'), s.stackLyric,
+                {StackLyric.none: tr('없음'), StackLyric.bottomRight: tr('오른쪽 아래'), StackLyric.center: tr('가운데')},
+                (v) => model.updateSettings((x) => x.stackLyric = v)),
+          ]),
           _section(tr('테마'), [
             ListTile(
               title: Text(tr('배경'), style: TextStyle(color: t.textPrimary)),
@@ -252,6 +264,19 @@ class _SettingsViewState extends State<SettingsView> {
               title: Text(tr('발음 표시'), style: TextStyle(color: t.textPrimary)),
               value: s.showReading,
               onChanged: (v) => model.updateSettings((x) => x.showReading = v),
+            ),
+          ]),
+          // The music app the user listens with: songs started from the home go there.
+          _section(tr('주로 쓰는 음악 앱'), [
+            ListTile(
+              leading: model.musicService == null ? Icon(Icons.music_note_outlined, color: t.textSecondary) : MusicServiceIcon(model.musicService!, size: 28),
+              title: Text(model.musicService == null ? tr('선택 안 함') : tr(model.musicService!.label), style: TextStyle(color: t.textPrimary)),
+              subtitle: model.musicService == null
+                  ? Text(isIOS ? tr('고르면 앨범을 누를 때 그 앱으로 바로 갈 수 있어요') : tr('지금은 마지막으로 쓴 음악 앱에서 틀어요'),
+                      style: TextStyle(fontSize: 12, color: t.textTertiary))
+                  : null,
+              trailing: Icon(Icons.chevron_right_rounded, color: t.textTertiary),
+              onTap: () => showMusicServicePicker(context),
             ),
           ]),
           // On iOS this is the Apple Music connection (MusicKit), in the place the Spotify row had
@@ -469,7 +494,7 @@ class _SettingsViewState extends State<SettingsView> {
           _section(null, [
             _row(
               tr('버전'),
-              trailing: '0.18.5 (${Platform.isIOS ? 'iOS' : 'Android'})',
+              trailing: '0.18.6 (${Platform.isIOS ? 'iOS' : 'Android'})',
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -509,6 +534,24 @@ class _SettingsViewState extends State<SettingsView> {
       onChanged: (v) => v == null ? null : onChanged(v),
     );
   }
+
+  /// A row with a two- or three-way switch, as the 테마 rows.
+  Widget _choice<T>(AppTheme t, String title, T value, Map<T, String> options, ValueChanged<T> onChanged) => ListTile(
+        title: Text(title, style: TextStyle(color: t.textPrimary)),
+        trailing: SegmentedButton<T>(
+          showSelectedIcon: false,
+          style: SegmentedButton.styleFrom(
+            selectedBackgroundColor: t.accent,
+            selectedForegroundColor: t.onAccent,
+            foregroundColor: t.textSecondary,
+            side: BorderSide(color: t.stroke),
+            visualDensity: VisualDensity.compact,
+          ),
+          segments: [for (final e in options.entries) ButtonSegment(value: e.key, label: Text(e.value, style: const TextStyle(fontSize: 13)))],
+          selected: {value},
+          onSelectionChanged: (v) => onChanged(v.first),
+        ),
+      );
 
   Widget _section(String? title, List<Widget> children) {
     final t = context.theme;

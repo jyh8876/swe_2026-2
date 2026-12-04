@@ -9,13 +9,15 @@ import 'package:lyrics_translator/app/theme.dart';
 import 'package:lyrics_translator/core/collection.dart';
 import 'package:lyrics_translator/core/lyrics.dart';
 import 'package:lyrics_translator/core/models.dart';
+import 'package:lyrics_translator/core/music_service.dart';
 import 'package:lyrics_translator/main.dart';
 import 'package:lyrics_translator/ui/library.dart';
 import 'package:lyrics_translator/ui/music_app_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Every layout of the home, on iOS without Apple Music: a tap on the album opens the player with the
-// music app dialog over it, which links to a search for the song.
+// music app dialog over it: "○○에서 틀고 올래요" opens the chosen app's search for the song,
+// "이미 듣고 있어요" closes it.
 void main() {
   for (final layout in LibraryLayout.values) {
     testWidgets('a tap on the album opens the player ($layout)', (tester) async {
@@ -28,6 +30,7 @@ void main() {
         collection: snap,
         settings: AppSettings()
           ..hasOnboarded = true
+          ..musicService = 'youtube_music'
           ..libraryLayout = layout,
         prefs: await SharedPreferences.getInstance(),
         baseDir: Directory.systemTemp.createTempSync(),
@@ -40,6 +43,8 @@ void main() {
       });
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(links, null));
       await tester.pumpWidget(LyricsTranslatorApp(model: m));
+      // Long enough for the stack's front album to have come forward.
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       final album = find.byWidgetPredicate((w) => w is AlbumPlate && w.song.id == song.id);
       final Finder target;
@@ -58,16 +63,15 @@ void main() {
       expect(tester.getTopLeft(target).dy, moreOrLessEquals(y, epsilon: 0.5));
       expect(find.text('홈'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
-      expect(m.libraryPath.single, isA<PlayerRoute>());
-      expect(find.text('음악 앱에서 노래를 재생하고\nVinylo로 돌아오세요'), findsOneWidget);
-      expect(find.text('Spotify에서 듣기'), findsOneWidget);
-      expect(find.text('다른 음악 앱에서 재생해도 돼요'), findsOneWidget);
+      expect((m.libraryPath.single as PlayerRoute).play, isTrue);
+      expect(find.text('음악 앱에서 노래를 틀면\n가사가 따라와요'), findsOneWidget);
+      expect(find.text('이미 듣고 있어요'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('YouTube Music에서 듣기'));
+      await tester.tap(find.text('YouTube Music에서 틀고 올래요'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(opened, ['https://music.youtube.com/search?q=Team%20Morning']);
-      expect(find.text('YouTube Music에서 듣기'), findsNothing);
+      expect(opened, ['https://music.youtube.com/search?q=Team+Morning']);
+      expect(find.text('YouTube Music에서 틀고 올래요'), findsNothing);
       expect(m.libraryPath.single, isA<PlayerRoute>());
       await tester.pumpWidget(const SizedBox());
       debugDefaultTargetPlatformOverride = null;
@@ -99,13 +103,14 @@ void main() {
       ));
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      expect(find.text('YouTube Music에서 듣기'), findsOneWidget);
+      expect(find.text('음악 앱에서 틀고 올래요'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: '$scale');
-      await tester.tap(find.byTooltip('닫기'));
+      await tester.tap(find.text('이미 듣고 있어요'));
       await tester.pumpAndSettle();
-      expect(find.text('YouTube Music에서 듣기'), findsNothing);
+      expect(find.text('음악 앱에서 틀고 올래요'), findsNothing);
     }
-    // Spotify's web search only reads the song from the /search/results/ address.
+    // With Spotify chosen, its app opens on the search for the song.
+    m.setMusicService(MusicService.spotify);
     final opened = <String>[];
     const links = MethodChannel('vinylo/links');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(links, (call) async {
@@ -115,10 +120,10 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(links, null));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Spotify에서 듣기'));
+    await tester.ensureVisible(find.text('Spotify에서 틀고 올래요'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Spotify에서 듣기'));
+    await tester.tap(find.text('Spotify에서 틀고 올래요'));
     await tester.pumpAndSettle();
-    expect(opened, ['https://open.spotify.com/search/results/Team%20Morning']);
+    expect(opened, ['spotify:search:Team%20Morning']);
   });
 }

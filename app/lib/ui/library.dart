@@ -15,7 +15,6 @@ import '../core/models.dart';
 import 'components.dart';
 import 'song_actions.dart';
 import 'covers.dart';
-import 'music_app_dialog.dart';
 import 'share_card.dart';
 import 'spotify_library.dart';
 
@@ -325,19 +324,11 @@ BadgeStatus songBadge(AppModel model, Song song) {
   return BadgeStatus.done;
 }
 
-void _openSong(AppModel model, Song song) =>
-    model.push(model.isTranslating(song.id) ? TranslatingRoute(song.id) : PlayerRoute(song.id));
 
-/// A tap on a song's album that opens the player. On iOS without Apple Music a dialog over the
-/// player sends the user to their music app.
-void _tapSong(BuildContext context, AppModel model, Song song) {
-  final navigator = Navigator.of(context, rootNavigator: true);
-  _openSong(model, song);
-  if (!isIOS) return;
-  unawaited(() async {
-    if (!await model.attachMusicApp() && navigator.mounted && !model.isTranslating(song.id)) await showMusicAppDialog(navigator.context, song);
-  }());
-}
+/// A tap on a song's album on the home, in every layout: its lyrics open and the song starts
+/// (Apple Music, the chosen app on Android) or the music app dialog asks the user to start it.
+void _tapSong(BuildContext context, AppModel model, Song song) =>
+    model.push(model.isTranslating(song.id) ? TranslatingRoute(song.id) : PlayerRoute(song.id, play: true));
 
 TextStyle _titleStyle(AppTheme t) => TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w700, letterSpacing: -0.24, color: t.textPrimary);
 TextStyle _artistStyle(AppTheme t) => TextStyle(fontSize: 14, height: 18 / 14, letterSpacing: -0.21, color: t.textTertiary);
@@ -574,8 +565,7 @@ class _CarouselState extends State<_Carousel> with SingleTickerProviderStateMixi
 // ─────────────── Stack (glass planes on a diagonal, like the UNVEIL reference) ───────────────
 
 /// Covers stand as translucent planes in 3D along a diagonal, front at the bottom left. Swipe up or
-/// right to slide deeper. Tapping the front cover plays it; after that, settling on another cover
-/// plays it too, so the stack works like a playlist.
+/// right to slide deeper. Tapping the front cover opens its lyrics, as in the other layouts.
 class _StackView extends StatefulWidget {
   final List<Song> songs;
   const _StackView({super.key, required this.songs});
@@ -583,12 +573,41 @@ class _StackView extends StatefulWidget {
   State<_StackView> createState() => _StackViewState();
 }
 
-class _StackViewState extends State<_StackView> with SingleTickerProviderStateMixin {
+class _StackViewState extends State<_StackView> with TickerProviderStateMixin {
   late final AnimationController _c = AnimationController.unbounded(vsync: this)..addListener(() => setState(() {}));
   double _start = 0;
   Offset _origin = Offset.zero;
-  bool _playlist = false; // set once the user plays from this view
-  int _played = -1;
+
+  /// 0 → 1: the front album slides a little out of the stack (same size) once the stack has been
+  /// still for [_liftDelay], so it reads as the chosen one and is easy to tap.
+  late final AnimationController _lift = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))
+    ..addListener(() => setState(() {}));
+  static const _liftDelay = Duration(milliseconds: 900);
+  Timer? _liftTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleLift();
+  }
+
+  void _scheduleLift() {
+    _liftTimer?.cancel();
+    _liftTimer = Timer(_liftDelay, () {
+      if (!mounted) return;
+      if (MediaQuery.of(context).disableAnimations) {
+        _lift.value = 1;
+      } else {
+        _lift.animateTo(1, curve: Curves.easeOutCubic);
+      }
+    });
+  }
+
+  /// Back into the stack as soon as it moves.
+  void _drop() {
+    _liftTimer?.cancel();
+    _lift.animateTo(0, duration: const Duration(milliseconds: 140), curve: Curves.easeOut);
+  }
 
   int get n => widget.songs.length;
   int get _front => _c.value.round().clamp(0, n - 1);
@@ -605,36 +624,22 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
 
   @override
   void dispose() {
+    _liftTimer?.cancel();
+    _lift.dispose();
     _c.dispose();
     super.dispose();
   }
 
   void _settle(double raw) {
+    _drop();
     final target = raw.round().clamp(0, n - 1).toDouble();
     if (target.round() != _c.value.round()) HapticFeedback.selectionClick();
     final done = MediaQuery.of(context).disableAnimations
         ? Future<void>.sync(() => _c.value = target)
         : _c.animateTo(target, duration: const Duration(milliseconds: 460), curve: Curves.easeOutCubic);
-    done.whenComplete(() {
-      if (mounted && _playlist && _front != _played) _play(_front);
-    });
-  }
-
-  /// iOS without Apple Music cannot play from here: the player opens with the music app dialog.
-  Future<void> _tapAlbum(int i) async {
-    final model = context.readModel;
-    if (isIOS && !model.spotifyConnected && !await model.attachMusicApp()) {
-      if (mounted) _tapSong(context, model, widget.songs[i]);
-    } else if (mounted) {
-      _play(i);
-    }
-  }
-
-  void _play(int i) {
-    final model = context.readModel;
-    _playlist = true;
-    _played = i;
-    model.playSong(widget.songs[i]);
+    done.then((_) {
+      if (mounted) _scheduleLift();
+    }, onError: (_) {});
   }
 
   @override
@@ -652,6 +657,7 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
         behavior: HitTestBehavior.opaque,
         onPanStart: (d) {
           _c.stop();
+          _drop();
           _start = _c.value;
           _origin = d.globalPosition;
         },
@@ -666,56 +672,79 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
         onPanEnd: (d) => _settle(_c.value - (d.velocity.pixelsPerSecond.dx - d.velocity.pixelsPerSecond.dy) / 120 * 0.18),
         child: Stack(clipBehavior: Clip.hardEdge, children: [
           for (final i in order) _plane(model, i, i - pos, w, h, card),
-          // Front song and its actions, bottom right.
-          Positioned(
-            right: 20,
-            bottom: 16,
-            width: w * 0.5,
-            child: Opacity(
-              opacity: (1 - (pos - pos.roundToDouble()).abs() * 1.8).clamp(0.0, 1.0),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text('${_front + 1} / $n', style: TextStyle(fontSize: 12, color: t.textTertiary, fontFeatures: const [FontFeature.tabularFigures()])),
-                const SizedBox(height: 4),
-                Text(front.title, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: _titleStyle(t)),
-                Text(front.artist, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: _artistStyle(t)),
-                const SizedBox(height: 10),
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                    tooltip: tr('가사 보기'),
-                    onPressed: () => _openSong(model, front),
-                    icon: Icon(Icons.lyrics_outlined, color: t.textSecondary),
-                  ),
-                  const SizedBox(width: 4),
-                  Material(
-                    color: t.brand,
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => model.isPlayingSong(front) ? model.togglePlaySong(front) : _play(_front),
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Icon(model.isPlayingSong(front) ? Icons.pause_rounded : Icons.play_arrow_rounded, color: const Color(0xFF16171B), size: 28),
-                      ),
-                    ),
-                  ),
-                ]),
-              ]),
-            ),
-          ),
-          Positioned(
-            left: 20,
-            top: 4,
-            child: Text(_playlist ? tr('밀어서 다음 곡 재생') : tr('아래로 밀어 넘기고, 앞의 앨범을 눌러 재생'), style: TextStyle(fontSize: 12, color: t.textTertiary)),
-          ),
+          _info(model, t, front, pos, w, h, card),
         ]),
       );
     });
   }
 
+  /// The front song (My page → 스택 디자인): its names at the bottom right or the top left, and its
+  /// featured lyric line, one long line with its translation, at the bottom right or across the
+  /// middle at the bottom. Below the stack, which sits high enough to leave the bottom free.
+  Widget _info(AppModel model, AppTheme t, Song front, double pos, double w, double h, double card) {
+    final info = model.settings.stackInfo, place = model.settings.stackLyric;
+    final line = place == StackLyric.none ? null : model.featuredLine(front.id);
+    final opacity = (1 - (pos - pos.roundToDouble()).abs() * 1.8).clamp(0.0, 1.0);
+    final topLeft = info == StackInfo.topLeft;
+    final names = Column(crossAxisAlignment: topLeft ? CrossAxisAlignment.start : CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+      Text('${_front + 1} / $n', style: TextStyle(fontSize: 12, color: t.textTertiary, fontFeatures: const [FontFeature.tabularFigures()])),
+      const SizedBox(height: 4),
+      Text(front.title, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: topLeft ? TextAlign.left : TextAlign.right, style: _titleStyle(t)),
+      Text(front.artist, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: topLeft ? TextAlign.left : TextAlign.right, style: _artistStyle(t)),
+    ]);
+    Widget? lyric;
+    if (line != null) {
+      final right = place == StackLyric.bottomRight;
+      final align = right ? TextAlign.right : TextAlign.center;
+      lyric = Column(crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+        Text('“${line.$1}”', maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: align,
+            style: TextStyle(fontSize: 15, height: 1.35, fontStyle: FontStyle.italic, color: t.textSecondary)),
+        if (line.$2 != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(line.$2!, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: align, style: TextStyle(fontSize: 12, color: t.brandInk)),
+          ),
+      ]);
+    }
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: Stack(children: [
+            if (topLeft) Positioned(left: 20, top: 8, width: w * 0.55, child: names),
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom: 16,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                if (!topLeft) Align(alignment: Alignment.centerRight, child: SizedBox(width: w * 0.55, child: names)),
+                if (lyric != null) ...[
+                  if (!topLeft) const SizedBox(height: 10),
+                  Align(alignment: place == StackLyric.bottomRight ? Alignment.centerRight : Alignment.center, child: lyric),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   // One camera for every cover; covers are pushed back along their own normal, so the stack's
   // axis — and the sliding direction — is perpendicular to the covers (the UNVEIL reference).
   static const _pitch = 0.50, _yaw = 0.66, _gap = 0.66, _depth = 0.0010;
+
+  /// Height of the front album's centre on the view: high enough to leave room for the song's
+  /// names and lyric line under the stack.
+  static const _centerY = 0.50;
+
+  /// How far the settled front album slides out (share of its width), and how much it is scaled
+  /// back for coming nearer.
+  static const _slide = 0.50, _shrink = 0.035;
+
+  /// With the slide on, the albums already passed (bottom left) sit this much nearer the front one.
+  static const _passedGap = 0.6;
+  double _liftOf(int i, double d) => i == _front && d.abs() < 0.05 && context.readModel.settings.stackLift ? _lift.value : 0.0;
 
   /// One cover as a glass plane. d = 0 is the front cover; d > 0 lies further back (up and right on
   /// screen), d < 0 has passed the viewer and fades out at the bottom left.
@@ -725,12 +754,17 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
       ..setEntry(3, 2, _depth)
       ..rotateX(_pitch)
       ..rotateY(_yaw)
-      ..translateByDouble(0.0, 0.0, d * card * _gap, 1.0);
+      // The settled front album slides out to the right along its own face, like a record pulled
+      // sideways out of a crate, far enough for the album behind to show at its left. Sliding
+      // brings it nearer the camera, so it is scaled back to about its size.
+      ..translateByDouble(_liftOf(i, d) * card * _slide, 0.0, d * card * _gap * (d < 0 && model.settings.stackLift ? _passedGap : 1), 1.0)
+      ..scaleByDouble(1 - _liftOf(i, d) * _shrink, 1 - _liftOf(i, d) * _shrink, 1.0, 1.0);
     // Glass, but mostly solid like the reference: the plates behind only let a little through.
     final opacity = d < 0 ? (1 + d / 1.3).clamp(0.0, 1.0) : (0.96 - min(d, 1.0) * 0.12 - max(0.0, d - 1) * 0.08).clamp(0.60, 0.96);
+    final lift = _liftOf(i, d);
     return Positioned(
       left: w * 0.30 - card / 2,
-      top: h * 0.66 - card / 2,
+      top: h * _centerY - card / 2,
       width: card,
       height: card,
       child: Opacity(
@@ -740,12 +774,20 @@ class _StackViewState extends State<_StackView> with SingleTickerProviderStateMi
           transform: m,
           // A thin glass plate tinted with the album's colour: edges behind, the cover inset on top.
           child: Stack(clipBehavior: Clip.none, children: [
+            if (lift > 0)
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.28 * lift), blurRadius: 28 * lift, offset: Offset(8 * lift, 10 * lift)),
+                  ]),
+                ),
+              ),
             ..._slab(card, _tint(song)),
             Semantics(
               button: true,
               label: tr('{0}, {1} 재생', [song.title, song.artist]),
               child: GestureDetector(
-                onTap: () => d.abs() < 0.5 ? _tapAlbum(i) : _settle(i.toDouble()),
+                onTap: () => d.abs() < 0.5 ? _tapSong(context, model, song) : _settle(i.toDouble()),
                 onLongPress: () => showSongMenu(context, song),
                 child: _GlassPlate(song: song, size: card, tint: _tint(song), translating: model.isTranslating(song.id)),
               ),
