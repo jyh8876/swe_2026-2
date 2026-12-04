@@ -929,15 +929,9 @@ class _Grid extends StatelessWidget {
                 crossAxisSpacing: 16,
                 mainAxisSpacing: 20,
                 mainAxisExtent: plate + 8 + ts.scale(22) + 2 + ts.scale(18) + 8 + ts.scale(24) + 6),
-            delegate: SliverChildBuilderDelegate(childCount: songs.length + 1, (_, i) {
-              // Figma: the dashed "노래 추가" tile comes first.
-              if (i == 0) {
-                return Align(
-                  alignment: Alignment.topLeft,
-                  child: SizedBox(width: plate, height: plate, child: AddSongTile(onTap: () => model.openAdd())),
-                );
-              }
-              final song = songs[i - 1];
+            // No dashed "노래 추가" tile: the "+ 노래 추가" button above does that.
+            delegate: SliverChildBuilderDelegate(childCount: songs.length, (_, i) {
+              final song = songs[i];
               return Semantics(
                 button: true,
                 label: tr('{0}, {1} 재생', [song.title, song.artist]),
@@ -1170,52 +1164,6 @@ class _EmptyHome extends StatelessWidget {
       CuratedShelvesView(shelves: model.shelves, onSelect: (e, _) => model.openAdd(e.trackKey)),
     ]);
   }
-}
-
-class AddSongTile extends StatelessWidget {
-  final VoidCallback onTap;
-  const AddSongTile({super.key, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.theme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(2),
-      child: CustomPaint(
-        painter: _DashedRect(t.stroke),
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.add, size: 28, color: t.textSecondary),
-            const SizedBox(height: 8),
-            Text(tr('노래 추가'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.textSecondary)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _DashedRect extends CustomPainter {
-  final Color color;
-  _DashedRect(this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(2)).deflate(0.5));
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    for (final m in path.computeMetrics()) {
-      for (double d = 0; d < m.length; d += 10) {
-        canvas.drawPath(m.extractPath(d, d + 6), paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedRect old) => old.color != color;
 }
 
 // ─────────────── Recommendations ───────────────

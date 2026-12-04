@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart' hide Route;
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -295,18 +296,18 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
           ),
         ),
         body: Column(children: [
-          // What to do, visible from the start (13-1): tinted with the theme color as the "가사 있음"
-          // badge and the lyrics search chip, one step per line so
-          // nothing is cut off. LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for the time
-          // tags, with the icons the page shows next to them.
+          // What to do, visible from the start (13-1): two pills like the lyrics search chip on a
+          // plain bar, "1. … → 2. …". LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for
+          // the time tags, with the icons the page shows next to them (English, as on the page).
           Container(
             width: double.infinity,
-            color: Color.alphaBlend(t.brand.withValues(alpha: 0.18), t.background),
+            decoration: BoxDecoration(color: t.background, border: Border(bottom: BorderSide(color: t.stroke))),
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _step('1', _onLrclib ? tr('Copy as 누르기') : tr('가사를 길게 눌러 선택'), _onLrclib ? Icons.content_copy_outlined : null),
-              const SizedBox(height: 6),
-              _step('2', _onLrclib ? tr('Synced lyrics (LRC) 선택') : tr('가져오기'), _onLrclib ? Icons.data_object : null),
+            child: Row(children: [
+              _step('1', _onLrclib ? 'Copy as' : tr('가사를 길게 눌러 선택'), _onLrclib ? Icons.content_copy_outlined : null),
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward_rounded, size: 18, color: t.brandInk)),
+              // Only the second step gives way on a narrow screen; the first keeps its size.
+              Flexible(child: _step('2', _onLrclib ? 'Synced lyrics (LRC)' : tr('가져오기'), _onLrclib ? Icons.data_object : null)),
             ]),
           ),
           Expanded(child: WebViewWidget(controller: _web)),
@@ -342,7 +343,12 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
                   IconButton(tooltip: tr('이전 페이지'), onPressed: _canBack ? _goBack : null, icon: const Icon(Icons.chevron_left_rounded, size: 30)),
                   IconButton(tooltip: tr('다음 페이지'), onPressed: _canForward ? _goForward : null, icon: const Icon(Icons.chevron_right_rounded, size: 30)),
                   IconButton(tooltip: tr('새로고침'), onPressed: _web.reload, icon: const Icon(Icons.refresh_rounded, size: 24)),
-                  IconButton(tooltip: tr('브라우저에서 열기'), onPressed: _openOutside, icon: const Icon(Icons.open_in_browser_rounded, size: 24)),
+                  // Open in the phone's browser: Safari's compass on iOS, a globe on Android (the default
+                  // browser differs from phone to phone there).
+                  IconButton(
+                      tooltip: tr('브라우저에서 열기'),
+                      onPressed: _openOutside,
+                      icon: Icon(Platform.isIOS ? CupertinoIcons.compass : Icons.public_rounded, size: Platform.isIOS ? 26 : 24)),
                 ]),
               ]),
             ),
@@ -352,25 +358,24 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
     );
   }
 
-  /// One line of the guide in the theme's ink: the step number, the page's icon, the words.
+  /// One step of the guide: "1. [icon] words" in a pill tinted like the lyrics search chip.
   Widget _step(String n, String text, IconData? icon) {
     final t = context.theme;
     final ink = t.brandInk;
-    return Row(children: [
-      Container(
-        width: 20,
-        height: 20,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
-        child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.background)),
-      ),
-      const SizedBox(width: 8),
-      if (icon != null) ...[
-        Icon(icon, size: 17, color: ink),
+    final style = TextStyle(fontFamily: 'SUIT', fontSize: 14, fontWeight: FontWeight.w700, color: ink, letterSpacing: -0.28, height: 18 / 14);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: ShapeDecoration(color: t.brand.withValues(alpha: 0.18), shape: const StadiumBorder()),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text('$n.', style: style),
         const SizedBox(width: 5),
-      ],
-      Expanded(child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: ink))),
-    ]);
+        if (icon != null) ...[
+          Icon(icon, size: 16, color: ink),
+          const SizedBox(width: 4),
+        ],
+        Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+      ]),
+    );
   }
 }
 
