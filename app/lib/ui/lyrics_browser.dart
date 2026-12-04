@@ -295,16 +295,17 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
           ),
         ),
         body: Column(children: [
-          // What to do, visible from the start (13-1).
+          // What to do, visible from the start (13-1): on the theme color, one step per line so
+          // nothing is cut off. LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for the time
+          // tags, with the icons the page shows next to them.
           Container(
             width: double.infinity,
-            color: t.surfaceRaised,
+            color: t.brand,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            // LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for the time tags.
-            child: Row(children: [
-              _step('1', _onLrclib ? tr('Copy as 누르기') : tr('가사를 길게 눌러 선택')),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Icon(Icons.arrow_forward, size: 14, color: t.textTertiary)),
-              _step('2', _onLrclib ? tr('Synced lyrics (LRC) 선택') : tr('가져오기')),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _step('1', _onLrclib ? tr('Copy as 누르기') : tr('가사를 길게 눌러 선택'), _onLrclib ? Icons.content_copy_outlined : null),
+              const SizedBox(height: 6),
+              _step('2', _onLrclib ? tr('Synced lyrics (LRC) 선택') : tr('가져오기'), _onLrclib ? Icons.data_object : null),
             ]),
           ),
           Expanded(child: WebViewWidget(controller: _web)),
@@ -350,21 +351,26 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
     );
   }
 
-  Widget _step(String n, String text) {
+  /// One line of the guide on the theme color: the step number, the page's icon, the words.
+  Widget _step(String n, String text, IconData? icon) {
     final t = context.theme;
-    return Flexible(
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 18,
-          height: 18,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle),
-          child: Text(n, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: t.onAccent)),
-        ),
-        const SizedBox(width: 6),
-        Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.textPrimary))),
-      ]),
-    );
+    // Dark ink on a light theme color, white on a dark one.
+    final ink = t.brand.computeLuminance() > 0.45 ? const Color(0xFF1A1C20) : Colors.white;
+    return Row(children: [
+      Container(
+        width: 20,
+        height: 20,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
+        child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.brand)),
+      ),
+      const SizedBox(width: 8),
+      if (icon != null) ...[
+        Icon(icon, size: 17, color: ink),
+        const SizedBox(width: 5),
+      ],
+      Expanded(child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: ink))),
+    ]);
   }
 }
 
