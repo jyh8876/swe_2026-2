@@ -344,7 +344,10 @@ async function route(event, now) {
   return reply(404, { error: 'not found' });
 }
 
-export async function handler(event, _context, now = Date.now()) {
+// Lambda calls handler(event, context, callback): the third argument is a function there, so the
+// clock is read here unless a test passes a time.
+export async function handler(event, _context, testNow) {
+  const now = typeof testNow === 'number' ? testNow : Date.now();
   try {
     return await route(event, now);
   } catch (e) {

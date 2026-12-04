@@ -209,3 +209,11 @@ test('health and unknown paths', async () => {
   assert.equal((await call('GET', '/nope')).status, 404);
   assert.equal((await call('GET', '/v1/nope', { tok: googleSession })).status, 404);
 });
+
+test('as Lambda calls it (a callback third): sign-in uses the clock, not the callback', async () => {
+  const r = await handler({
+    requestContext: { http: { method: 'POST' } }, rawPath: '/v1/me',
+    headers: { authorization: `Bearer ${google({ sub: 'cb1', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 })}` },
+  }, {}, () => {});
+  assert.equal(r.statusCode, 200, r.body);
+});
