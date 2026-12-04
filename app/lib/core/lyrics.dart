@@ -280,10 +280,11 @@ abstract class LyricsProvider {
 /// A web search for a song's lyrics as an LRC file. The app fetches no lyrics itself: the user
 /// opens this search, copies the lyrics (timed LRC when found) and pastes them on the add screen.
 class LyricsWebSearch {
-  /// Appended to every search so that time-tagged LRC lyrics come up first.
-  static const suffix = '.lrc';
+  /// Appended to every web search. Songs that reach the web search have no LRCLIB page, where
+  /// a time-tagged ".lrc" is rarely found; pages with the plain lyrics are.
+  static const suffix = 'lyrics';
 
-  /// "Jay Chou 晴天 .lrc": primary artist, title, then [suffix]; blanks dropped.
+  /// "Jay Chou 晴天 lyrics": primary artist, title, then [suffix]; blanks dropped.
   static String query({required String title, String artist = ''}) =>
       [TrackNormalizer.primaryArtist(artist.trim()), title.trim(), suffix].where((s) => s.isNotEmpty).join(' ');
 

@@ -50,13 +50,40 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
   /// The text the user has selected on the page, reported by the page as it changes.
   String _selection = '';
 
+  /// What the page's own copy button copied (LRCLIB's "Copy as"), on LRCLIB only.
+  String _copied = '';
+
+  /// The page shown now.
+  Uri? _url;
+  bool get _onLrclib => _url?.host == 'lrclib.net';
+
   static const _safariUserAgent =
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
   /// Reads the current selection. Polled from the app rather than reported by the page: a listener
   /// and a JavaScript channel would leave app objects in every page, including Cloudflare's bot check,
   /// which can take them for automation (feedback 11/22 #3, hypothesis 4).
-  static const _readSelection = "window.getSelection ? String(window.getSelection()) : ''";
+  static const _readSelection =
+      "JSON.stringify([window.getSelection ? String(window.getSelection()) : '', window.__vinyloCopied || ''])";
+
+  /// On LRCLIB only (no bot check there): keeps a copy of what its "Copy as" button puts on the
+  /// clipboard, so the app can offer it without reading the clipboard (iOS would ask each time).
+  static const _watchCopy = '''(function () {
+  var c = navigator.clipboard;
+  if (window.__vinyloWatch) return;
+  window.__vinyloWatch = true;
+  if (c && c.writeText) {
+    var write = c.writeText.bind(c);
+    c.writeText = function (text) {
+      window.__vinyloCopied = String(text);
+      return write(text).catch(function () {});
+    };
+  }
+  document.addEventListener('copy', function (e) {
+    var el = e.target;
+    window.__vinyloCopied = (el && el.value) || String(window.getSelection());
+  }, true);
+})()''';
   Timer? _poll;
   bool _reading = false;
 
@@ -74,14 +101,25 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
         },
         onPageStarted: (url) {
           if (!mounted) return;
-          setState(() => _selection = '');
+          setState(() {
+            _selection = '';
+            _copied = '';
+            _url = Uri.tryParse(url);
+          });
           if (!_barFocus.hasFocus) _bar.text = _display(url);
           _syncHistory();
         },
-        onPageFinished: (_) => _syncHistory(),
+        onPageFinished: (_) {
+          _syncHistory();
+          _watch();
+        },
         // Pages that change the address without loading (search results, single-page sites) would leave
         // the arrows stale, which is why they seemed not to work on Android.
-        onUrlChange: (_) => _syncHistory(),
+        onUrlChange: (c) {
+          if (mounted && c.url != null) setState(() => _url = Uri.tryParse(c.url!));
+          _syncHistory();
+          _watch();
+        },
         onNavigationRequest: _onNavigation,
       ))
       ..loadRequest(widget.page ?? LyricsWebSearch.urlFor(widget.query));
@@ -91,15 +129,31 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
     _poll = Timer.periodic(const Duration(milliseconds: 400), (_) => _pollSelection());
   }
 
+  Future<void> _watch() async {
+    if (!_onLrclib) return;
+    try {
+      await _web.runJavaScript(_watchCopy);
+    } catch (_) {
+      // Still loading: the next page event tries again.
+    }
+  }
+
   Future<void> _pollSelection() async {
     if (_reading || !mounted) return;
     _reading = true;
     try {
       final r = await _web.runJavaScriptReturningResult(_readSelection);
-      var text = r is String ? r : '$r';
-      // Android returns the value JSON-encoded, iOS as it is.
-      if (Platform.isAndroid && text.startsWith('"')) text = jsonDecode(text) as String;
-      if (mounted && text != _selection) setState(() => _selection = text);
+      var json = r is String ? r : '$r';
+      // Android returns the value JSON-encoded once more, iOS as it is.
+      if (Platform.isAndroid && json.startsWith('"')) json = jsonDecode(json) as String;
+      final both = (jsonDecode(json) as List).cast<String>();
+      final text = both[0], copied = _onLrclib ? both[1] : '';
+      if (mounted && (text != _selection || copied != _copied)) {
+        setState(() {
+          _selection = text;
+          _copied = copied;
+        });
+      }
     } catch (_) {
       // Page still loading or navigating: try again on the next tick.
     } finally {
@@ -148,9 +202,9 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
 
   int get _selectedLines => _selection.split('\n').where((l) => l.trim().isNotEmpty).length;
 
-  /// "선택한 가사 가져오기": the text the user selected, as it is.
+  /// "가사 붙여넣기" (what LRCLIB's copy button copied) or "선택한 가사 가져오기" (the selection).
   Future<void> _take() async {
-    final text = _selection.trim();
+    final text = (_copied.trim().isNotEmpty ? _copied : _selection).trim();
     if (text.isEmpty) return;
     Navigator.pop(context, PageLyrics.lrc(text) ?? text);
   }
@@ -201,6 +255,7 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
   Widget build(BuildContext context) {
     final t = context.theme;
     final n = _selectedLines;
+    final copied = _copied.trim().isNotEmpty;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -245,10 +300,11 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
             width: double.infinity,
             color: t.surfaceRaised,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            // LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for the time tags.
             child: Row(children: [
-              _step('1', tr('가사를 길게 눌러 선택')),
+              _step('1', _onLrclib ? tr('Copy as 누르기') : tr('가사를 길게 눌러 선택')),
               Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Icon(Icons.arrow_forward, size: 14, color: t.textTertiary)),
-              _step('2', tr('가져오기')),
+              _step('2', _onLrclib ? tr('Synced lyrics (LRC) 선택') : tr('가져오기')),
             ]),
           ),
           Expanded(child: WebViewWidget(controller: _web)),
@@ -262,15 +318,21 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
                   width: double.infinity,
                   height: 48,
                   child: FilledButton.icon(
-                    onPressed: n == 0 ? null : _take,
+                    onPressed: n == 0 && !copied ? null : _take,
                     style: FilledButton.styleFrom(
                       backgroundColor: t.accent,
                       foregroundColor: t.onAccent,
                       disabledBackgroundColor: t.surfaceRaised,
                       disabledForegroundColor: t.textTertiary,
                     ),
-                    icon: const Icon(Icons.download_rounded, size: 18),
-                    label: Text(n == 0 ? tr('가사를 선택해 주세요') : tr('선택한 가사 가져오기 ({0}줄)', ['$n'])),
+                    icon: Icon(copied ? Icons.content_paste_rounded : Icons.download_rounded, size: 18),
+                    label: Text(copied
+                        ? tr('가사 붙여넣기')
+                        : n > 0
+                            ? tr('선택한 가사 가져오기 ({0}줄)', ['$n'])
+                            : _onLrclib
+                                ? tr('가사를 복사해 주세요')
+                                : tr('가사를 선택해 주세요')),
                   ),
                 ),
                 // KakaoTalk-style toolbar: evenly spaced, greyed out when there is nowhere to go.
@@ -377,11 +439,15 @@ class LyricsGuideView extends StatelessWidget {
 }
 
 
-/// "곡명 – 아티스트  가사 검색 ↗": opens the in-app lyrics search for the song being typed.
+/// "곡명 – 아티스트  가사 검색 ↗": opens the in-app lyrics search for the song being typed. In the
+/// brand color (as "가사 있음" in the song search) until it has been opened for these names.
 class LyricsSearchChip extends StatelessWidget {
   final String title, artist;
   final VoidCallback onTap;
-  const LyricsSearchChip({super.key, required this.title, required this.artist, required this.onTap});
+
+  /// Opened already for this title and artist: grey.
+  final bool opened;
+  const LyricsSearchChip({super.key, required this.title, required this.artist, required this.onTap, this.opened = false});
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +457,7 @@ class LyricsSearchChip extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: Material(
-        color: t.surfaceRaised,
+        color: opened ? t.surfaceRaised : t.brand.withValues(alpha: 0.18),
         shape: const StadiumBorder(),
         child: InkWell(
           customBorder: const StadiumBorder(),
@@ -399,11 +465,11 @@ class LyricsSearchChip extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: s(t.textSecondary))),
+              Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: s(opened ? t.textSecondary : t.brandInk))),
               const SizedBox(width: 4),
-              Text(tr('가사 검색'), style: s(t.textPrimary)),
+              Text(tr('가사 검색'), style: s(opened ? t.textPrimary : t.brandInk)),
               const SizedBox(width: 4),
-              Icon(Icons.north_east, size: 20, color: t.textPrimary),
+              Icon(Icons.north_east, size: 20, color: opened ? t.textPrimary : t.brandInk),
             ]),
           ),
         ),
@@ -420,6 +486,9 @@ class LyricsInput extends StatelessWidget {
   final bool showSearch;
   final String searchTitle, searchArtist;
   final VoidCallback onSearch, onChanged;
+
+  /// The lyrics search was opened for these names: the chip turns grey.
+  final bool searched;
   const LyricsInput({
     super.key,
     required this.controller,
@@ -428,6 +497,7 @@ class LyricsInput extends StatelessWidget {
     required this.searchArtist,
     required this.onSearch,
     required this.onChanged,
+    this.searched = false,
   });
 
   static const _info = Color(0xFF217CF9); // bg/informative/solid
@@ -460,7 +530,7 @@ class LyricsInput extends StatelessWidget {
         ]),
         const SizedBox(height: 6),
         if (showSearch) ...[
-          LyricsSearchChip(title: searchTitle, artist: searchArtist, onTap: onSearch),
+          LyricsSearchChip(title: searchTitle, artist: searchArtist, onTap: onSearch, opened: searched),
           const SizedBox(height: 6),
         ],
         Container(

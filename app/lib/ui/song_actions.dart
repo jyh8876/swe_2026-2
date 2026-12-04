@@ -59,7 +59,12 @@ class _EditSongViewState extends State<EditSongView> {
   }
 
   /// In-app browser on the LRC search; what the user takes there replaces the lyrics field.
+  /// The title and artist the lyrics search was last opened for.
+  String? _searchedFor;
+  String get _names => '${_title.text.trim()}|${_artist.text.trim()}';
+
   Future<void> _searchWeb() async {
+    setState(() => _searchedFor = _names);
     final lyrics = await openLyricsBrowser(context, title: _title.text, artist: _artist.text);
     if (!mounted || lyrics == null || lyrics.trim().isEmpty) return;
     setState(() => _lyrics.text = lyrics.trim());
@@ -87,6 +92,7 @@ class _EditSongViewState extends State<EditSongView> {
           searchTitle: _title.text,
           searchArtist: _artist.text,
           onSearch: _searchWeb,
+          searched: _searchedFor == _names,
           onChanged: () => setState(() {}),
         ),
         const SizedBox(height: 18),

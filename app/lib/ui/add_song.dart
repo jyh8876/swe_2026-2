@@ -92,6 +92,7 @@ class _AddSongViewState extends State<AddSongView> {
               searchTitle: _title.text,
               searchArtist: _artist.text,
               onSearch: _searchWeb,
+              searched: _searchedFor == _names,
               onChanged: () => setState(() {}),
             ),
             const SizedBox(height: 16),
@@ -139,7 +140,12 @@ class _AddSongViewState extends State<AddSongView> {
   }
 
   /// In-app browser on the song's LRCLIB page (when picked in the search) or the LRC web search; the lyrics taken there fill the field.
+  /// The title and artist the lyrics search was last opened for.
+  String? _searchedFor;
+  String get _names => '${_title.text.trim()}|${_artist.text.trim()}';
+
   Future<void> _searchWeb() async {
+    setState(() => _searchedFor = _names);
     final lyrics = await openLyricsBrowser(context,
         title: _title.text, artist: _artist.text, page: widget.draft.lyricsPageFor(_title.text, _artist.text));
     if (!mounted || lyrics == null || lyrics.trim().isEmpty) return;

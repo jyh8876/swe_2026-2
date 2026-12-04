@@ -3,6 +3,10 @@
 
 const Map<String, Map<String, String>> uiStrings = {
   'en': {
+    'Copy as 누르기': 'Tap "Copy as"',
+    'Synced lyrics (LRC) 선택': 'Choose "Synced lyrics (LRC)"',
+    '가사 붙여넣기': 'Paste lyrics',
+    '가사를 복사해 주세요': 'Copy the lyrics',
     '번역할 때 가사가 Gemini API로 전송되고, 사용량은 내 API 계정에 청구돼요. 노래 한 곡에 약 \$0.01 미만이에요.': 'Lyrics are sent to the Gemini API for translation, and usage is billed to your API account. It costs less than about \$0.01 per song.',
     '직접 입력하기': 'Enter it yourself',
     '가사 있음': 'Lyrics',
@@ -559,6 +563,10 @@ const Map<String, Map<String, String>> uiStrings = {
     '음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.': 'Couldn\'t open the music app. Please search for the song there.',
   },
   'zh': {
+    'Copy as 누르기': '点击 "Copy as"',
+    'Synced lyrics (LRC) 선택': '选择 "Synced lyrics (LRC)"',
+    '가사 붙여넣기': '粘贴歌词',
+    '가사를 복사해 주세요': '请复制歌词',
     '번역할 때 가사가 Gemini API로 전송되고, 사용량은 내 API 계정에 청구돼요. 노래 한 곡에 약 \$0.01 미만이에요.': '翻译时歌词会发送到 Gemini API，费用计入你的 API 账户。每首歌约不到 \$0.01。',
     '직접 입력하기': '手动输入',
     '가사 있음': '有歌词',
@@ -1115,6 +1123,10 @@ const Map<String, Map<String, String>> uiStrings = {
     '음악 앱을 열지 못했어요. 음악 앱에서 직접 검색해 주세요.': '无法打开音乐应用。请在音乐应用中直接搜索。',
   },
   'ja': {
+    'Copy as 누르기': '「Copy as」をタップ',
+    'Synced lyrics (LRC) 선택': '「Synced lyrics (LRC)」を選ぶ',
+    '가사 붙여넣기': '歌詞を貼り付ける',
+    '가사를 복사해 주세요': '歌詞をコピーしてください',
     '번역할 때 가사가 Gemini API로 전송되고, 사용량은 내 API 계정에 청구돼요. 노래 한 곡에 약 \$0.01 미만이에요.': '翻訳のとき歌詞はGemini APIに送られ、利用料は自分のAPIアカウントに請求されます。1曲あたり約\$0.01未満です。',
     '직접 입력하기': '自分で入力する',
     '가사 있음': '歌詞あり',

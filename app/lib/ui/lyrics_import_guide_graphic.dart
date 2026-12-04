@@ -465,7 +465,7 @@ class _LyricsImportGuideGraphicState extends State<LyricsImportGuideGraphic> wit
             Icon(Icons.search_rounded, size: 8, color: _p.gray700),
             const SizedBox(width: 4),
             Flexible(
-              child: Text('Count on Me Bruno Mars .lrc',
+              child: Text('Bruno Mars Count on Me lyrics',
                   maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: _text(6.5, 9, FontWeight.w500, _p.gray1000, ls: 0)),
             ),
           ]),

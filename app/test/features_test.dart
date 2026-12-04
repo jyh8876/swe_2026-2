@@ -142,12 +142,12 @@ void main() {
     expect(TrackNormalizer.cleanTitle('The Ocean (feat. Shy Martin)'), 'The Ocean');
   });
 
-  test('web lyrics search: primary artist, title and .lrc; blanks dropped', () {
+  test('web lyrics search: primary artist, title and "lyrics"; blanks dropped', () {
     final u = LyricsWebSearch.url(title: ' 晴天 ', artist: 'Jay Chou & Someone');
     expect(u.host, 'www.google.com');
-    expect(u.queryParameters['q'], 'Jay Chou 晴天 .lrc');
-    expect(LyricsWebSearch.url(title: 'Yellow').queryParameters['q'], 'Yellow .lrc');
-    expect(LyricsWebSearch.query(title: 'Yellow', artist: 'Coldplay'), 'Coldplay Yellow .lrc');
+    expect(u.queryParameters['q'], 'Jay Chou 晴天 lyrics');
+    expect(LyricsWebSearch.url(title: 'Yellow').queryParameters['q'], 'Yellow lyrics');
+    expect(LyricsWebSearch.query(title: 'Yellow', artist: 'Coldplay'), 'Coldplay Yellow lyrics');
   });
 
   test('the shipped app has no lyrics source to search', () async {
