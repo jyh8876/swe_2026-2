@@ -295,12 +295,13 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
           ),
         ),
         body: Column(children: [
-          // What to do, visible from the start (13-1): on the theme color, one step per line so
+          // What to do, visible from the start (13-1): tinted with the theme color as the "가사 있음"
+          // badge and the lyrics search chip, one step per line so
           // nothing is cut off. LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for the time
           // tags, with the icons the page shows next to them.
           Container(
             width: double.infinity,
-            color: t.brand,
+            color: Color.alphaBlend(t.brand.withValues(alpha: 0.18), t.background),
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _step('1', _onLrclib ? tr('Copy as 누르기') : tr('가사를 길게 눌러 선택'), _onLrclib ? Icons.content_copy_outlined : null),
@@ -351,18 +352,17 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
     );
   }
 
-  /// One line of the guide on the theme color: the step number, the page's icon, the words.
+  /// One line of the guide in the theme's ink: the step number, the page's icon, the words.
   Widget _step(String n, String text, IconData? icon) {
     final t = context.theme;
-    // Dark ink on a light theme color, white on a dark one.
-    final ink = t.brand.computeLuminance() > 0.45 ? const Color(0xFF1A1C20) : Colors.white;
+    final ink = t.brandInk;
     return Row(children: [
       Container(
         width: 20,
         height: 20,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
-        child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.brand)),
+        child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.background)),
       ),
       const SizedBox(width: 8),
       if (icon != null) ...[
