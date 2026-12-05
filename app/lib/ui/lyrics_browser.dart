@@ -26,22 +26,31 @@ import 'lyrics_import_guide_graphic.dart';
 /// Lyricsify) does not pass inside a web view (#3): the user copies there and pastes on return.
 ///
 /// [page] opens that page (the song on LRCLIB) instead of the web search.
-Future<String?> openLyricsBrowser(BuildContext context, {required String title, String artist = '', Uri? page}) {
+/// [plainOnly]: the [page] has plain lyrics only, so the guide says "Plain lyrics" there.
+Future<String?> openLyricsBrowser(BuildContext context, {required String title, String artist = '', Uri? page, bool plainOnly = false}) {
   return Navigator.of(context, rootNavigator: true).push<String>(MaterialPageRoute(
     fullscreenDialog: true,
-    builder: (_) => LyricsBrowserView(query: LyricsWebSearch.query(title: title, artist: artist), page: page),
+    builder: (_) => LyricsBrowserView(query: LyricsWebSearch.query(title: title, artist: artist), page: page, plainOnly: plainOnly),
   ));
 }
 
 class LyricsBrowserView extends StatefulWidget {
   final String query;
   final Uri? page;
-  const LyricsBrowserView({super.key, required this.query, this.page});
+  final bool plainOnly;
+  const LyricsBrowserView({super.key, required this.query, this.page, this.plainOnly = false});
   @override
   State<LyricsBrowserView> createState() => _LyricsBrowserViewState();
 }
 
-class _LyricsBrowserViewState extends State<LyricsBrowserView> {
+class _LyricsBrowserViewState extends State<LyricsBrowserView> with SingleTickerProviderStateMixin {
+  /// "가사 가져오기 가이드": closed under the address bar; tapping it lets the steps drop down one
+  /// after another over the page, and any tap closes them again.
+  late final AnimationController _guide = AnimationController(vsync: this, duration: const Duration(milliseconds: 520))
+    ..addListener(() => setState(() {}));
+  bool get _guideShown => _guide.status == AnimationStatus.forward || _guide.status == AnimationStatus.completed;
+  void _toggleGuide() => _guideShown ? _guide.reverse() : _guide.forward();
+
   late final WebViewController _web;
   late final _bar = TextEditingController(text: widget.page?.toString() ?? widget.query);
   final _barFocus = FocusNode();
@@ -164,6 +173,7 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
 
   @override
   void dispose() {
+    _guide.dispose();
     _poll?.cancel();
     _bar.dispose();
     _barFocus.dispose();
@@ -296,21 +306,24 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
           ),
         ),
         body: Column(children: [
-          // What to do, visible from the start (13-1): two pills like the lyrics search chip on a
-          // plain bar, "1. … → 2. …". LRCLIB: its "Copy as" menu, then "Synced lyrics (LRC)" for
-          // the time tags, with the icons the page shows next to them (English, as on the page).
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(color: t.background, border: Border(bottom: BorderSide(color: t.stroke))),
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Row(children: [
-              _step('1', _onLrclib ? 'Copy as' : tr('가사를 길게 눌러 선택'), _onLrclib ? Icons.content_copy_outlined : null),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward_rounded, size: 18, color: t.brandInk)),
-              // Only the second step gives way on a narrow screen; the first keeps its size.
-              Flexible(child: _step('2', _onLrclib ? 'Synced lyrics (LRC)' : tr('가져오기'), _onLrclib ? Icons.data_object : null)),
+          // 가사 가져오기 가이드: a bar that drops the steps down over the page.
+          _guideBar(),
+          Expanded(
+            child: Stack(children: [
+              Positioned.fill(child: WebViewWidget(controller: _web)),
+              if (_guide.value > 0) ...[
+                // Any tap on the page closes the guide.
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _guide.reverse,
+                    child: ColoredBox(color: Colors.black.withValues(alpha: 0.18 * _guide.value)),
+                  ),
+                ),
+                Positioned(left: 0, right: 0, top: 0, child: _guideSteps()),
+              ],
             ]),
           ),
-          Expanded(child: WebViewWidget(controller: _web)),
           SafeArea(
             top: false,
             child: Container(
@@ -348,7 +361,7 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
                   IconButton(
                       tooltip: tr('브라우저에서 열기'),
                       onPressed: _openOutside,
-                      icon: Icon(Platform.isIOS ? CupertinoIcons.compass : Icons.public_rounded, size: Platform.isIOS ? 26 : 24)),
+                      icon: Icon(_browserIcon, size: Platform.isIOS ? 26 : 24)),
                 ]),
               ]),
             ),
@@ -359,7 +372,89 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
   }
 
   /// One step of the guide: "1. [icon] words" in a pill tinted like the lyrics search chip.
-  Widget _step(String n, String text, IconData? icon) {
+  /// The page opened is the song's and it has no time tags.
+  bool get _plainHere => widget.plainOnly && widget.page != null && _url?.path == widget.page!.path;
+
+  /// The steps for this page: LRCLIB's "Copy as" menu and "Synced lyrics (LRC)" (with the icons
+  /// the page shows), then the paste button below; elsewhere select the lyrics and take them.
+  List<(String, IconData)> get _steps => _onLrclib
+      ? [
+          (tr('Copy as 누르기'), Icons.content_copy_outlined),
+          // The song's own page with plain lyrics only: "T Plain lyrics" in LRCLIB's menu.
+          _plainHere ? (tr('Plain lyrics 선택'), Icons.title_rounded) : (tr('Synced lyrics (LRC) 선택'), Icons.data_object),
+          (tr('아래 가사 붙여넣기 누르기'), Icons.content_paste_rounded),
+        ]
+      : [
+          (tr('가사를 길게 눌러 선택'), Icons.touch_app_outlined),
+          (tr('아래 선택한 가사 가져오기 누르기'), Icons.download_rounded),
+        ];
+
+  Widget _guideBar() {
+    final t = context.theme;
+    final style = TextStyle(fontFamily: 'SUIT', fontSize: 14, fontWeight: FontWeight.w700, color: t.brandInk, letterSpacing: -0.28);
+    return Material(
+      color: Color.alphaBlend(t.brand.withValues(alpha: 0.12), t.background),
+      child: InkWell(
+        onTap: _toggleGuide,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          child: Row(children: [
+            Icon(Icons.lightbulb_outline_rounded, size: 18, color: t.brandInk),
+            const SizedBox(width: 6),
+            Expanded(child: Text(tr('가사 가져오기 가이드'), style: style)),
+            RotationTransition(turns: Tween(begin: 0.0, end: 0.5).animate(_guide), child: Icon(Icons.expand_more_rounded, color: t.brandInk)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// The steps one under another, each dropping down a moment after the one above.
+  Widget _guideSteps() {
+    final t = context.theme;
+    final steps = _steps;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: t.background,
+        border: Border(bottom: BorderSide(color: t.stroke)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12 * _guide.value), blurRadius: 16, offset: const Offset(0, 6))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        for (final (i, (text, icon)) in steps.indexed) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _dropIn(i, steps.length + (_onLrclib ? 0 : 1), _step('${i + 1}', text, icon)),
+        ],
+        // Elsewhere the page can also go to the phone's browser (the bottom right button, same icon),
+        // and the lyrics copied there are pasted in the lyrics field.
+        if (!_onLrclib)
+          _dropIn(steps.length, steps.length + 1, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 0, 6),
+              child: Text(tr('또는'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.textTertiary)),
+            ),
+            _step(null, tr('브라우저에서 직접 복사해서 붙여넣기'), _browserIcon),
+          ])),
+      ]),
+    );
+  }
+
+  /// Step [i] of [n] slides down and fades in after the ones above it.
+  Widget _dropIn(int i, int n, Widget child) {
+    final start = i / (n + 1) * 0.6;
+    final a = CurvedAnimation(parent: _guide, curve: Interval(start, (start + 0.55).clamp(0.0, 1.0), curve: Curves.easeOutCubic));
+    return FadeTransition(
+      opacity: a,
+      child: SlideTransition(position: Tween(begin: const Offset(0, -0.8), end: Offset.zero).animate(a), child: child),
+    );
+  }
+
+  /// The "open in the browser" button's icon: Safari's compass on iOS, a globe on Android.
+  static IconData get _browserIcon => Platform.isIOS ? CupertinoIcons.compass : Icons.public_rounded;
+
+  /// One step: "1. [icon] words" in a pill tinted like the lyrics search chip ([n] null: no number).
+  Widget _step(String? n, String text, IconData? icon) {
     final t = context.theme;
     final ink = t.brandInk;
     final style = TextStyle(fontFamily: 'SUIT', fontSize: 14, fontWeight: FontWeight.w700, color: ink, letterSpacing: -0.28, height: 18 / 14);
@@ -367,8 +462,10 @@ class _LyricsBrowserViewState extends State<LyricsBrowserView> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: ShapeDecoration(color: t.brand.withValues(alpha: 0.18), shape: const StadiumBorder()),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Text('$n.', style: style),
-        const SizedBox(width: 5),
+        if (n != null) ...[
+          Text('$n.', style: style),
+          const SizedBox(width: 5),
+        ],
         if (icon != null) ...[
           Icon(icon, size: 16, color: ink),
           const SizedBox(width: 4),

@@ -18,6 +18,7 @@ import '../app/theme.dart';
 import '../core/collection.dart';
 import '../core/llm.dart';
 import '../core/models.dart';
+import '../core/music_service.dart';
 import '../core/playback.dart';
 import 'calendar.dart';
 import 'components.dart';
@@ -36,6 +37,12 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView> {
   double? downloadProgress;
+
+  /// The one group that is open (one at a time); all start closed.
+  String? _open;
+
+  /// Spotify's login is left out of builds for now (no client ID); its row stays hidden.
+  static const _spotifyRow = false;
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +96,8 @@ class _SettingsViewState extends State<SettingsView> {
           ],
           // A trial for the team's survey: where the stack shows the front song, and whether it shows
           // a lyric line.
-          _section(tr('스택 디자인 (실험)'), [
+          const SizedBox(height: 8),
+          _group('design', tr('디자인 실험'), s.stackLift ? tr('나오기 켜짐') : tr('나오기 꺼짐'), [
             _choice<bool>(t, tr('앞으로 나오기'), s.stackLift, {true: tr('켜기'), false: tr('끄기')},
                 (v) => model.updateSettings((x) => x.stackLift = v)),
             _choice<StackInfo>(t, tr('곡 정보'), s.stackInfo, {StackInfo.bottomRight: tr('오른쪽 아래'), StackInfo.topLeft: tr('왼쪽 위')},
@@ -98,7 +106,7 @@ class _SettingsViewState extends State<SettingsView> {
                 {StackLyric.none: tr('없음'), StackLyric.bottomRight: tr('오른쪽 아래'), StackLyric.center: tr('가운데')},
                 (v) => model.updateSettings((x) => x.stackLyric = v)),
           ]),
-          _section(tr('테마'), [
+          _group('theme', tr('테마'), '${tr(s.themeBase.label)} · ${tr(s.accent.label)}', [
             ListTile(
               title: Text(tr('배경'), style: TextStyle(color: t.textPrimary)),
               trailing: SegmentedButton<ThemeBase>(
@@ -191,7 +199,11 @@ class _SettingsViewState extends State<SettingsView> {
               ),
             ),
           ]),
-          _section(tr('번역 엔진'), [
+          _group('engine', tr('번역 엔진'), switch (s.engine) {
+            EngineKind.onDevice => tr('온디바이스'),
+            EngineKind.gateway => tr('LLM 게이트웨이'),
+            _ => 'Gemini API',
+          }, [
             for (final (kind, label) in [
               (EngineKind.onDevice, tr('온디바이스 (기본)')),
               (EngineKind.gemini, 'Gemini API'),
@@ -228,7 +240,7 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
               ),
           ]),
-          _section(tr('언어'), [
+          _group('language', tr('언어'), '${Language.named(s.uiLanguage).nativeName} → ${Language.named(s.targetLanguage).nativeName}', [
             ListTile(
               leading: Icon(Icons.language, color: t.textSecondary),
               // The English word stays visible so a user can always find the way back.
@@ -258,7 +270,7 @@ class _SettingsViewState extends State<SettingsView> {
               ),
             ),
           ]),
-          _section(tr('가사 기본 설정'), [
+          _group('lyrics', tr('가사 기본 설정'), s.showReading ? tr('발음 켬') : tr('발음 끔'), [
             // 해석 is always shown; 발음 is toggled per song in the player, this is its default.
             SwitchListTile(
               title: Text(tr('발음 표시'), style: TextStyle(color: t.textPrimary)),
@@ -266,8 +278,10 @@ class _SettingsViewState extends State<SettingsView> {
               onChanged: (v) => model.updateSettings((x) => x.showReading = v),
             ),
           ]),
-          // The music app the user listens with: songs started from the home go there.
-          _section(tr('주로 쓰는 음악 앱'), [
+          // The music app the user listens with (songs started from the home go there), and whether
+          // Vinylo can follow it: notification access on Android, Apple Music (MusicKit) on iOS. iOS
+          // can follow no other app yet.
+          _group('music', tr('음악 앱'), _musicSummary(model), [
             ListTile(
               leading: model.musicService == null ? Icon(Icons.music_note_outlined, color: t.textSecondary) : MusicServiceIcon(model.musicService!, size: 28),
               title: Text(model.musicService == null ? tr('선택 안 함') : tr(model.musicService!.label), style: TextStyle(color: t.textPrimary)),
@@ -278,11 +292,7 @@ class _SettingsViewState extends State<SettingsView> {
               trailing: Icon(Icons.chevron_right_rounded, color: t.textTertiary),
               onTap: () => showMusicServicePicker(context),
             ),
-          ]),
-          // On iOS this is the Apple Music connection (MusicKit), in the place the Spotify row had
-          // (feedback 11/22 #4, #24); Android follows any music app through media sessions.
-          if (MusicApp.supported)
-            _section(isIOS ? 'Apple Music' : tr('음악 앱'), [
+            if (MusicApp.supported && (!isIOS || model.musicService == null || model.musicService == MusicService.appleMusic))
               ListTile(
                 leading: Icon(
                   model.musicAppAccess
@@ -291,7 +301,7 @@ class _SettingsViewState extends State<SettingsView> {
                   color: model.musicAppAccess ? t.brand : t.textSecondary,
                 ),
                 title: Text(
-                  isIOS ? tr('Apple Music 연결') : tr('듣는 곡 따라가기'),
+                  isIOS ? tr('Apple Music 연결') : tr('음악 앱 연결'),
                   style: TextStyle(color: t.textPrimary),
                 ),
                 subtitle: Text(
@@ -318,11 +328,17 @@ class _SettingsViewState extends State<SettingsView> {
                         ),
                       ),
               ),
-            ]),
-          if (model.googleAvailable ||
-              model.appleAvailable ||
-              model.account != null)
-            _section(tr('계정'), [
+            if (isIOS && model.musicService != null && model.musicService != MusicService.appleMusic)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Text(
+                  tr('iOS에서는 아직 Apple Music만 듣는 곡의 가사가 자동으로 따라와요. 다른 음악 앱은 노래를 튼 뒤 돌아와서, 듣고 있는 줄을 탭해 가사를 맞춰 주세요. Vinylo가 더 성장하면 다른 음악 앱과도 연결할게요!'),
+                  style: TextStyle(fontSize: 12, height: 1.5, color: t.textTertiary),
+                ),
+              ),
+          ]),
+          _group('account', tr('계정 및 데이터'), model.account?.email ?? model.account?.name ?? tr('로그인 안 됨'), [
+            if (model.googleAvailable || model.appleAvailable || model.account != null) ...[
               if (model.account case final a?) ...[
                 ListTile(
                   leading: Icon(
@@ -398,8 +414,21 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
               ],
-            ]),
-          if (SpotifyAuth.available)
+            ],
+            _row(
+              tr('저장 공간 사용량'),
+              trailing: StorageMeter.format(model.storageUsedBytes),
+            ),
+            _nav(tr('컬렉션 내보내기'), _export),
+            _nav(tr('컬렉션 가져오기'), _import),
+            if (ModelManager.isInstalled)
+              _destructive(tr('온디바이스 모델 삭제'), () {
+                ModelManager.deleteModel();
+                setState(() {});
+              }),
+            _destructive(tr('전체 삭제'), _deleteAll),
+          ]),
+          if (_spotifyRow && SpotifyAuth.available)
             _section('Spotify', [
               ListTile(
                 leading: Image.asset(
@@ -477,24 +506,10 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
               ],
             ]),
-          _section(tr('데이터'), [
-            _row(
-              tr('저장 공간 사용량'),
-              trailing: StorageMeter.format(model.storageUsedBytes),
-            ),
-            _nav(tr('컬렉션 내보내기'), _export),
-            _nav(tr('컬렉션 가져오기'), _import),
-            if (ModelManager.isInstalled)
-              _destructive(tr('온디바이스 모델 삭제'), () {
-                ModelManager.deleteModel();
-                setState(() {});
-              }),
-            _destructive(tr('전체 삭제'), _deleteAll),
-          ]),
           _section(null, [
             _row(
               tr('버전'),
-              trailing: '0.18.6 (${Platform.isIOS ? 'iOS' : 'Android'})',
+              trailing: '0.18.7 (${Platform.isIOS ? 'iOS' : 'Android'})',
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -552,6 +567,54 @@ class _SettingsViewState extends State<SettingsView> {
           onSelectionChanged: (v) => onChanged(v.first),
         ),
       );
+
+  /// A closed row with the group's title and its current setting; tapped, its settings open under
+  /// it and any other group closes.
+  Widget _group(String id, String title, String summary, List<Widget> children) {
+    final t = context.theme;
+    final open = _open == id;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Container(
+        decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(12)),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: Column(children: [
+              ListTile(
+                title: Text(title, style: TextStyle(color: t.textPrimary, fontWeight: FontWeight.w600)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 170),
+                    child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.textTertiary, fontSize: 13)),
+                  ),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 220),
+                    child: Icon(Icons.expand_more_rounded, color: t.textTertiary),
+                  ),
+                ]),
+                onTap: () => setState(() => _open = open ? null : id),
+              ),
+              if (open) ...[Divider(height: 1, thickness: 1, color: t.stroke.withValues(alpha: 0.6)), ...children],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _musicSummary(AppModel model) {
+    final s = model.musicService;
+    final name = s == null ? tr('선택 안 함') : tr(s.label);
+    final linked = model.musicAppAccess && (!isIOS || s == null || s == MusicService.appleMusic);
+    return linked ? '$name · ${tr('연결됨')}' : name;
+  }
 
   Widget _section(String? title, List<Widget> children) {
     final t = context.theme;

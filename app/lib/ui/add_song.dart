@@ -147,7 +147,10 @@ class _AddSongViewState extends State<AddSongView> {
   Future<void> _searchWeb() async {
     setState(() => _searchedFor = _names);
     final lyrics = await openLyricsBrowser(context,
-        title: _title.text, artist: _artist.text, page: widget.draft.lyricsPageFor(_title.text, _artist.text));
+        title: _title.text,
+        artist: _artist.text,
+        page: widget.draft.lyricsPageFor(_title.text, _artist.text),
+        plainOnly: !widget.draft.lyricsSynced);
     if (!mounted || lyrics == null || lyrics.trim().isEmpty) return;
     setState(() => _lyrics.text = lyrics.trim());
   }

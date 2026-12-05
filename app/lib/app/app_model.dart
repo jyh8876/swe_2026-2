@@ -19,6 +19,7 @@ import '../core/quiz.dart';
 import '../core/recommend.dart';
 import '../core/song_search.dart';
 import 'account.dart';
+import 'apple_music_token.dart';
 import 'google_auth.dart';
 import 'i18n.dart';
 import 'platform_services.dart';
@@ -97,8 +98,12 @@ class AddSongDraft {
   Uri? lyricsPage;
   String _pageTitle = '', _pageArtist = '';
 
-  void setLyricsPage(Uri? page) {
+  /// The LRCLIB page has time-tagged lyrics; false: plain lyrics only (the guide says so).
+  bool lyricsSynced = true;
+
+  void setLyricsPage(Uri? page, {bool synced = true}) {
     lyricsPage = page;
+    lyricsSynced = synced;
     _pageTitle = title.trim();
     _pageArtist = artist.trim();
   }
@@ -307,10 +312,18 @@ class AppModel extends ChangeNotifier {
   MusicAppSource? _musicApp;
   late final SpotifyAuth spotifyAuth = SpotifyAuth(secureStore);
   late final SpotifyLibrary spotifyLibrary = SpotifyLibrary(spotifyAuth);
-  late final WebArtwork webArtwork = WebArtwork();
+  late final WebArtwork webArtwork = WebArtwork(appleMusicToken: _appleMusicToken.get, storefront: () => _storefront);
 
   /// Song names for "노래 추가"; tests replace it.
-  SongSearch songSearch = SongSearch();
+  /// Song search for "노래 추가": LRCLIB with Apple Music's catalog (Korean storefront for Korea or
+  /// the app in Korean), iTunes when Apple Music can't be reached.
+  late SongSearch songSearch = SongSearch(appleMusicToken: _appleMusicToken.get, storefront: () => _storefront);
+  final _appleMusicToken = AppleMusicDeveloperToken();
+  String get _storefront {
+    final c = _deviceCountry;
+    if (c == 'KR' || settings.uiLanguage == 'ko') return 'kr';
+    return c?.toLowerCase() ?? 'us';
+  }
 
   AppModel._({
     required this.repository,

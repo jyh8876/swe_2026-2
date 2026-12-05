@@ -516,9 +516,34 @@ class _CarouselState extends State<_Carousel> with SingleTickerProviderStateMixi
   }
 
   /// Scrubber: the thumb jumps one album at a time.
+  /// The album the pager is held on while scrubbing, for one tick per album.
+  int? _scrubbed;
+
+  /// Scrubbing the pager: the albums follow the finger at once (no new animation per move, which
+  /// shook and buzzed), with one tick when another album comes to the middle.
+  void _scrubTo(double x, double w) {
+    if (n < 2) return;
+    _c.stop();
+    final f = (x / w).clamp(0.0, 1.0) * (n - 1);
+    // Stay in the current turn of the loop, so the albums don't jump a whole round.
+    _c.value = (_c.value / n).floorToDouble() * n + f;
+    final i = f.round();
+    if (i != _scrubbed) {
+      if (_scrubbed != null) HapticFeedback.selectionClick();
+      _scrubbed = i;
+      widget.onFocus(i);
+    }
+  }
+
+  void _scrubEnd() {
+    _scrubbed = null;
+    _settle(_c.value);
+  }
+
   Widget _pager(AppTheme t, int current) {
     const w = 184.0;
-    void scrub(double x) => _goTo((x / w * (n - 1)).round());
+    // The marker follows the albums, also between two while scrubbing.
+    final at = n > 1 ? ((_c.value % n + n) % n).clamp(0.0, n - 1.0) / (n - 1) : 0.0;
     return Semantics(
       slider: true,
       label: tr('앨범 위치'),
@@ -530,17 +555,19 @@ class _CarouselState extends State<_Carousel> with SingleTickerProviderStateMixi
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => scrub(d.localPosition.dx),
-          onHorizontalDragUpdate: (d) => scrub(d.localPosition.dx),
+          onTapDown: (d) => _scrubTo(d.localPosition.dx, w),
+          onTapUp: (_) => _scrubEnd(),
+          onHorizontalDragStart: (d) => _scrubTo(d.localPosition.dx, w),
+          onHorizontalDragUpdate: (d) => _scrubTo(d.localPosition.dx, w),
+          onHorizontalDragEnd: (_) => _scrubEnd(),
+          onHorizontalDragCancel: _scrubEnd,
           child: SizedBox(
             width: w,
             height: 30,
             child: Stack(alignment: Alignment.centerLeft, children: [
               Container(height: 4, decoration: BoxDecoration(color: t.stroke, borderRadius: BorderRadius.circular(999))),
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 320),
-                curve: const Cubic(.22, 1, .36, 1),
-                left: n > 1 ? current / (n - 1) * (w - 3) : 0,
+              Positioned(
+                left: at * (w - 3),
                 child: Container(
                   width: 3,
                   height: 20,
@@ -582,7 +609,7 @@ class _StackViewState extends State<_StackView> with TickerProviderStateMixin {
   /// still for [_liftDelay], so it reads as the chosen one and is easy to tap.
   late final AnimationController _lift = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))
     ..addListener(() => setState(() {}));
-  static const _liftDelay = Duration(milliseconds: 900);
+  static const _liftDelay = Duration(milliseconds: 350);
   Timer? _liftTimer;
 
   @override
@@ -670,6 +697,12 @@ class _StackViewState extends State<_StackView> with TickerProviderStateMixin {
           _c.value = p;
         },
         onPanEnd: (d) => _settle(_c.value - (d.velocity.pixelsPerSecond.dx - d.velocity.pixelsPerSecond.dy) / 120 * 0.18),
+        // Taps on the album as drawn, also where it reaches past its own unturned square.
+        onTapUp: (e) => _tapAt(e.localPosition, w, h, card),
+        onLongPressStart: (e) {
+          final i = _albumAt(e.localPosition, w, h, card);
+          if (i != null) showSongMenu(context, widget.songs[i]);
+        },
         child: Stack(clipBehavior: Clip.hardEdge, children: [
           for (final i in order) _plane(model, i, i - pos, w, h, card),
           _info(model, t, front, pos, w, h, card),
@@ -741,24 +774,54 @@ class _StackViewState extends State<_StackView> with TickerProviderStateMixin {
   /// How far the settled front album slides out (share of its width), and how much it is scaled
   /// back for coming nearer.
   static const _slide = 0.50, _shrink = 0.035;
-
-  /// With the slide on, the albums already passed (bottom left) sit this much nearer the front one.
-  static const _passedGap = 0.6;
   double _liftOf(int i, double d) => i == _front && d.abs() < 0.05 && context.readModel.settings.stackLift ? _lift.value : 0.0;
 
   /// One cover as a glass plane. d = 0 is the front cover; d > 0 lies further back (up and right on
   /// screen), d < 0 has passed the viewer and fades out at the bottom left.
+  /// The camera and place of cover [i], [d] away from the front, around the plate's centre.
+  Matrix4 _matrix(int i, double d, double card) => Matrix4.identity()
+    ..setEntry(3, 2, _depth)
+    ..rotateX(_pitch)
+    ..rotateY(_yaw)
+    // The settled front album slides out to the right along its own face, like a record pulled
+    // sideways out of a crate, far enough for the album behind to show at its left. Sliding
+    // brings it nearer the camera, so it is scaled back to about its size.
+    ..translateByDouble(_liftOf(i, d) * card * _slide, 0.0, d * card * _gap, 1.0)
+    ..scaleByDouble(1 - _liftOf(i, d) * _shrink, 1 - _liftOf(i, d) * _shrink, 1.0, 1.0);
+
+  /// The plate's corners on the view, as drawn: a tap anywhere on the album as the user sees it
+  /// counts (the plate's own box is the unturned square, much of which the drawing leaves).
+  Path _outline(int i, double d, double w, double h, double card) {
+    final c = card / 2;
+    final m = Matrix4.translationValues(c, c, 0) * _matrix(i, d, card) * Matrix4.translationValues(-c, -c, 0);
+    final origin = Offset(w * 0.30 - c, h * _centerY - c);
+    final corners = [Offset.zero, Offset(card, 0), Offset(card, card), Offset(0, card)].map((p) => MatrixUtils.transformPoint(m, p) + origin).toList();
+    return Path()..addPolygon(corners, true);
+  }
+
+  /// The visible album under [p], front first; null when the tap is beside the stack.
+  int? _albumAt(Offset p, double w, double h, double card) {
+    final pos = _c.value;
+    final near = [for (var i = 0; i < n; i++) if (i - pos > -0.5 && i - pos < 9) i]..sort();
+    for (final i in near) {
+      if (_outline(i, i - pos, w, h, card).contains(p)) return i;
+    }
+    return null;
+  }
+
+  void _tapAt(Offset p, double w, double h, double card) {
+    final i = _albumAt(p, w, h, card);
+    if (i == null) return;
+    if ((i - _c.value).abs() < 0.5) {
+      _tapSong(context, context.readModel, widget.songs[i]);
+    } else {
+      _settle(i.toDouble());
+    }
+  }
+
   Widget _plane(AppModel model, int i, double d, double w, double h, double card) {
     final song = widget.songs[i];
-    final m = Matrix4.identity()
-      ..setEntry(3, 2, _depth)
-      ..rotateX(_pitch)
-      ..rotateY(_yaw)
-      // The settled front album slides out to the right along its own face, like a record pulled
-      // sideways out of a crate, far enough for the album behind to show at its left. Sliding
-      // brings it nearer the camera, so it is scaled back to about its size.
-      ..translateByDouble(_liftOf(i, d) * card * _slide, 0.0, d * card * _gap * (d < 0 && model.settings.stackLift ? _passedGap : 1), 1.0)
-      ..scaleByDouble(1 - _liftOf(i, d) * _shrink, 1 - _liftOf(i, d) * _shrink, 1.0, 1.0);
+    final m = _matrix(i, d, card);
     // Glass, but mostly solid like the reference: the plates behind only let a little through.
     final opacity = d < 0 ? (1 + d / 1.3).clamp(0.0, 1.0) : (0.96 - min(d, 1.0) * 0.12 - max(0.0, d - 1) * 0.08).clamp(0.60, 0.96);
     final lift = _liftOf(i, d);

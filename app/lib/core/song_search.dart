@@ -25,15 +25,35 @@ class SongHit {
 
   /// Songs with the same key are the same song in the list.
   /// A name in another script in brackets is the same name: "NewJeans (뉴진스)", "IU (아이유)",
-  /// "Through the Night (밤편지)".
-  String get key =>
-      '${SongSearch.words(_withoutAlias(SongSearch.withoutFeat(title))).join(' ')}|${SongSearch.words(_withoutAlias(TrackNormalizer.primaryArtist(artist))).join(' ')}';
+  /// "Through the Night (밤편지)", "아이유 (IU)".
+  String get key => keys.first;
+
+  /// Every way the song is named: the names without their bracketed other-script alias first, then
+  /// with the alias in their place. LRCLIB often writes both ("Through the Night (밤편지) · IU
+  /// (아이유)"), the Korean Apple Music storefront one ("밤편지 · 아이유").
+  List<String> get keys {
+    final titles = _names(SongSearch.withoutFeat(title)), artists = _names(TrackNormalizer.primaryArtist(artist));
+    return [
+      for (final t in titles)
+        for (final a in artists) '${SongSearch.words(t).join(' ')}|${SongSearch.words(a).join(' ')}',
+    ];
+  }
 
   static final _bracketed = RegExp(r'\s*[\(\[]([^\)\]]*)[\)\]]');
-  static String _withoutAlias(String name) {
+
+  /// [name] without its other-script brackets, then each of those brackets as a name of its own.
+  static List<String> _names(String name) {
     final rest = name.replaceAll(_bracketed, '').trim();
-    if (rest.isEmpty || SongSearch._asian.hasMatch(rest)) return name;
-    return name.replaceAllMapped(_bracketed, (m) => SongSearch._asian.hasMatch(m[1]!) ? '' : m[0]!).trim();
+    if (rest.isEmpty) return [name];
+    // Only a name wholly in one script has an alias in the other: "한강 gang (Megamix)" mixes both,
+    // so its "(Megamix)" is part of the title.
+    bool asian(String s) => SongSearch._asian.hasMatch(s);
+    bool latin(String s) => SongSearch._latin.hasMatch(s.toLowerCase());
+    final asianOnly = asian(rest) && !latin(rest), latinOnly = latin(rest) && !asian(rest);
+    bool alias(String inside) => (asianOnly && latin(inside) && !asian(inside)) || (latinOnly && asian(inside) && !latin(inside));
+    final aliases = [for (final m in _bracketed.allMatches(name)) if (alias(m[1]!)) m[1]!.trim()];
+    final plain = name.replaceAllMapped(_bracketed, (m) => alias(m[1]!) ? '' : m[0]!).trim();
+    return [plain, ...aliases];
   }
 }
 
@@ -49,17 +69,29 @@ class SongResults {
   Iterable<SongHit> get withLyrics => hits.where((h) => h.lrclibID != null);
 }
 
-/// Song search for "노래 추가": LRCLIB and the iTunes Search API at the same time.
+/// Song search for "노래 추가": LRCLIB and a music catalog at the same time.
 ///
-/// iTunes ranks the well-known recording first, LRCLIB does not ("Yellow" gives Yellow Magic
-/// Orchestra before Coldplay), so the list follows iTunes and each song gets its LRCLIB page. The
-/// top songs LRCLIB's answer missed are looked up once more by title and artist.
+/// The catalog is Apple Music's search (with the developer token from our server; no Apple Music
+/// account needed): it ranks the well-known recording first, forgives typos and plurals ("pyramid
+/// frank" → Pyramids, Frank Ocean) and knows Korean names in the Korean storefront (밤편지, 아이유).
+/// Without a token, or when it fails, the iTunes Search API takes its place. LRCLIB has no ranking
+/// ("Yellow" gives Yellow Magic Orchestra before Coldplay), so the list follows the catalog and each
+/// song gets its LRCLIB page; the top songs LRCLIB's answer missed are looked up once more by title
+/// and artist. Songs whose names hold every word typed, the artist included, come first.
 ///
 /// Only song names are fetched. LRCLIB's v2 search says whether a track has lyrics but does not
 /// send them; v1 does, so there is no fallback to it. The user opens the page and takes the lyrics.
 class SongSearch {
   final http.Client client;
-  SongSearch({http.Client? client}) : client = client ?? http.Client();
+
+  /// Apple Music's developer token, or null (no server, offline): the iTunes search is used then.
+  final Future<String?> Function()? appleMusicToken;
+
+  /// Apple Music storefront for the user ("kr", "us").
+  final String Function() storefront;
+  SongSearch({http.Client? client, this.appleMusicToken, String Function()? storefront})
+      : client = client ?? http.Client(),
+        storefront = storefront ?? (() => 'us');
 
   static const maxHits = 20, maxLookups = 5;
   final _cache = <String, SongResults>{};
@@ -73,7 +105,7 @@ class SongSearch {
     if (known != null) return known;
     final found = await Future.wait([
       _try(() => lrclib(q)),
-      _try(() => itunes(q)),
+      _try(() async => await _try(() => appleMusic(q)) ?? await itunes(q)),
     ]);
     final lr = found[0], it = found[1];
     final more = <SongHit>[];
@@ -94,7 +126,29 @@ class SongSearch {
   /// LRCLIB's uploads of [song] (same title and artist), or none.
   Future<List<SongHit>> _lookup(SongHit song) async {
     final hits = await _try(() => lrclib('${withoutFeat(song.title)} ${TrackNormalizer.primaryArtist(song.artist)}'.trim()));
-    return [for (final h in hits ?? const <SongHit>[]) if (h.key == song.key) h];
+    final names = song.keys.toSet();
+    final found = [for (final h in hits ?? const <SongHit>[]) if (h.keys.any(names.contains)) h];
+    if (found.isNotEmpty || song.duration == null) return found;
+    // The artist may be written in another script there (더콰이엇 / The Quiett): the title alone,
+    // kept when the title and the length (within [sameLength] s) agree.
+    final byTitle = await _try(() => lrclib(withoutFeat(song.title)));
+    return [for (final h in byTitle ?? const <SongHit>[]) if (sameByLength(song, h)) h];
+  }
+
+  /// How far two lengths of the same recording may be apart, in seconds.
+  static const sameLength = 3.0;
+
+  /// The same title (feat. parts aside, in either script of a bracketed alias) and the same length
+  /// within [sameLength] s: the same song even when the artist is written in another script.
+  /// Only when the two artists are written in different scripts: two Latin names that differ are
+  /// two songs (Katherine Ho's and Yellow Generation's "Yellow" are both about 4 minutes).
+  static bool sameByLength(SongHit a, SongHit b) {
+    final x = a.duration, y = b.duration;
+    if (x == null || y == null || (x - y).abs() > sameLength) return false;
+    if (_asian.hasMatch(a.artist) == _asian.hasMatch(b.artist)) return false;
+    String titleOf(String key) => key.split('|').first;
+    final titles = {for (final k in a.keys) titleOf(k)}..remove('');
+    return b.keys.map(titleOf).any(titles.contains);
   }
 
   /// "Song (feat. X)", "Song [feat. X]" and "Song feat. X" → "Song". Other brackets stay:
@@ -142,12 +196,37 @@ class SongSearch {
       for (final m in (jsonDecode(utf8.decode(r.bodyBytes)) as List).whereType<Map>())
         if (m['id'] is num && m['instrumental'] != true && (m['hasPlainLyrics'] == true || m['hasSyncedLyrics'] == true))
           SongHit(
-            title: _title('${m['trackName'] ?? ''}', '${m['artistName'] ?? ''}'),
-            artist: '${m['artistName'] ?? ''}'.trim(),
+            title: _title('${m['trackName'] ?? ''}', _artist('${m['artistName'] ?? ''}')),
+            artist: _artist('${m['artistName'] ?? ''}'),
             album: m['albumName'] as String?,
             duration: (m['duration'] as num?)?.toDouble(),
             lrclibID: (m['id'] as num).toInt(),
             synced: m['hasSyncedLyrics'] == true,
+          ),
+    ];
+  }
+
+  /// Apple Music's catalog search; null when there is no token.
+  Future<List<SongHit>> appleMusic(String q) async {
+    final token = await appleMusicToken?.call();
+    if (token == null) throw http.ClientException('no Apple Music token');
+    final r = await client.get(
+      Uri.https('api.music.apple.com', '/v1/catalog/${storefront()}/search', {'term': q, 'types': 'songs', 'limit': '25'}),
+      headers: {'Authorization': 'Bearer $token'},
+    ).timeout(const Duration(seconds: 6));
+    if (r.statusCode != 200) throw http.ClientException('Apple Music ${r.statusCode}');
+    final songs = ((((jsonDecode(utf8.decode(r.bodyBytes)) as Map)['results'] as Map?)?['songs'] as Map?)?['data'] as List?) ?? const [];
+    return [
+      for (final s in songs.whereType<Map>())
+        if (s['attributes'] case final Map a when '${a['name'] ?? ''}'.isNotEmpty)
+          SongHit(
+            title: '${a['name']}',
+            artist: '${a['artistName'] ?? ''}',
+            album: a['albumName'] as String?,
+            duration: a['durationInMillis'] is num ? (a['durationInMillis'] as num) / 1000 : null,
+            artworkURL: (a['artwork'] as Map?)?['url'] is String
+                ? ((a['artwork'] as Map)['url'] as String).replaceAll('{w}', '600').replaceAll('{h}', '600')
+                : null,
           ),
     ];
   }
@@ -170,6 +249,13 @@ class SongSearch {
     ];
   }
 
+  /// "Frank Ocean - Topic" → "Frank Ocean": YouTube's automatic artist channels, where many LRCLIB
+  /// uploads come from.
+  static String _artist(String name) => name
+      .replaceFirst(RegExp(r"\s*'[^']*'\s*$"), '') // NewJeans (뉴진스) 'Hype Boy (하입보이)': a title pasted in
+      .replaceFirst(RegExp(r'\s*-\s*Topic\s*$', caseSensitive: false), '')
+      .trim();
+
   /// "Coldplay - Yellow (Official Video)" by Coldplay → "Yellow": LRCLIB has many video titles.
   static String _title(String title, String artist) {
     var t = title.replaceAll('_', ' ').trim();
@@ -189,11 +275,31 @@ class SongSearch {
   /// wanted track when it is known.
   static SongResults merge(String q, List<SongHit> lrclib, List<SongHit> itunes, {double? duration, bool failed = false}) {
     final songs = topSongs(q, itunes);
+    // Every name of the catalog's songs, to the song's own key.
+    final owner = <String, String>{};
+    for (final s in songs) {
+      for (final k in s.keys) {
+        owner.putIfAbsent(k, () => s.key);
+      }
+    }
+    String? ownerOf(SongHit h) => h.keys.map((k) => owner[k]).whereType<String>().firstOrNull;
     final known = {for (final h in songs) h.key};
     final groups = <String, List<SongHit>>{};
     for (final h in lrclib) {
-      // An upload found by the song's own names belongs to it even if the query words differ.
-      if (known.contains(h.key) || matches(q, h)) groups.putIfAbsent(h.key, () => []).add(h);
+      // An upload found by the song's own names (in either script) belongs to it even if the query
+      // words differ.
+      final o = ownerOf(h);
+      if (o != null || matches(q, h)) groups.putIfAbsent(o ?? h.key, () => []).add(h);
+    }
+    // Uploads with the song's title and length but the artist in another script (The Quiett for
+    // 더콰이엇) are that song.
+    for (final key in [...groups.keys]) {
+      if (known.contains(key)) continue;
+      final hits = groups[key]!;
+      final s = songs.where((s) => hits.any((h) => sameByLength(s, h))).firstOrNull;
+      if (s == null) continue;
+      groups.remove(key);
+      groups.putIfAbsent(s.key, () => []).addAll(hits);
     }
     // Uploads named after the same song in another way ("Ed Sheeran - Shape of You" by 7clouds) are
     // the song iTunes also knows, when that one is here already.
@@ -206,10 +312,13 @@ class SongSearch {
 
     /// Several uploads of one song: the one as long as the real track (not a sped-up or cut one),
     /// with time tags when there is a choice.
-    SongHit best(List<SongHit> uploads, double? want) {
-      final lengths = [for (final h in uploads) h.duration ?? 0]..sort();
+    SongHit best(List<SongHit> all, double? want) {
+      final lengths = [for (final h in all) h.duration ?? 0]..sort();
       final target = want ?? lengths[lengths.length ~/ 2];
       double off(SongHit h) => ((h.duration ?? 0) - target).abs();
+      // With time tags when any upload of about this length has them: the plain ones are dropped.
+      final synced = [for (final h in all) if (h.synced && off(h) <= max(10.0, target * 0.05)) h];
+      final uploads = synced.isEmpty ? all : synced;
       return uploads.reduce((a, b) {
         final nearA = off(a) <= 3, nearB = off(b) <= 3;
         if (nearA != nearB) return nearA ? a : b;
@@ -232,8 +341,35 @@ class SongSearch {
     for (final e in groups.entries) {
       if (!known.contains(e.key)) hits.add(best(e.value, hits.isEmpty ? duration : null));
     }
-    return SongResults(hits.take(maxHits).toList(), failed: failed);
+    // The songs named by every word typed, the artist included ("pyramids frank"), before covers
+    // and other artists that only share the title or an album name.
+    final named = [for (final h in hits) if (namedBy(q, h)) h];
+    final ranked = [...named, for (final h in hits) if (!named.contains(h)) h];
+    return SongResults(ranked.take(maxHits).toList(), failed: failed);
   }
+
+  /// The user named this very song: every word typed is a word of its title or artist (whole
+  /// words, give or take a typo or a plural: "pyramid" → Pyramids), most of the title is typed, and
+  /// another word names the artist ("pyramids frank"). Little words (of, the, you) never name the
+  /// artist, and one word for both ("yellow" for Yellow Generation's "YELLOW") does not count.
+  static bool namedBy(String q, SongHit h) {
+    final title = words(withoutFeat(h.title)), artist = words(TrackNormalizer.primaryArtist(h.artist));
+    bool same(String w, String x) => x == w || _close(w, x) || (w.length >= 4 && x.startsWith(w) && x.length - w.length <= 2);
+    bool has(List<String> list, String w) => list.any((x) => same(w, x)) || (w.length >= 4 && list.join() == w);
+    final typed = words(q);
+    if (typed.isEmpty || !typed.every((w) => has(title, w) || has(artist, w))) return false;
+    final titleTyped = title.where((x) => typed.any((w) => same(w, x))).length;
+    if (titleTyped * 2 < title.length) return false;
+    for (var i = 0; i < typed.length; i++) {
+      for (var j = 0; j < typed.length; j++) {
+        final a = typed[j];
+        if (i != j && has(title, typed[i]) && a.length >= 3 && !_little.contains(a) && has(artist, a)) return true;
+      }
+    }
+    return false;
+  }
+
+  static const _little = {'the', 'and', 'for', 'you', 'your', 'not', 'with', 'from', 'feat', 'ft'};
 
   static const _noise = {'official', 'music', 'video', 'audio', 'lyric', 'lyrics', 'mv', 'hd', '4k'};
   static final _apostrophe = RegExp("['’`´]");

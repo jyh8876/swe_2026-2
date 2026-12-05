@@ -119,6 +119,72 @@ void main() {
     expect(SongSearch.matches('IU 밤편지', const SongHit(title: 'Lilac', artist: 'IU')), isFalse);
   });
 
+  test('Apple Music ranks the catalog when its token is there; without it, iTunes', () async {
+    final calls = <String>[];
+    Map<String, Object?> am(String name, String artist, int ms) => {
+          'attributes': {'name': name, 'artistName': artist, 'albumName': 'A', 'durationInMillis': ms, 'artwork': {'url': 'https://x.test/{w}x{h}bb.jpg'}}
+        };
+    SongSearch s(String? token, {int status = 200}) => SongSearch(
+          appleMusicToken: () async => token,
+          storefront: () => 'kr',
+          client: MockClient((r) async {
+            calls.add('${r.url.host}${r.url.path}');
+            http.Response json(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(o)), code);
+            if (r.url.host == 'lrclib.net') return json([lr(5, 'Pyramids', 'Frank Ocean', 593)]);
+            if (r.url.host == 'api.music.apple.com') {
+              expect(r.headers['Authorization'], 'Bearer tok');
+              return json({'results': {'songs': {'data': [am('Pyramids', 'Frank Ocean', 593000)]}}}, status);
+            }
+            return json({'results': [it('Novacane', 'Frank Ocean', 303000)]});
+          }),
+        );
+    final r = await s('tok').search('pyramid frank');
+    expect(calls, contains('api.music.apple.com/v1/catalog/kr/search'));
+    expect(calls.where((c) => c.startsWith('itunes')), isEmpty);
+    expect((r.hits.first.title, r.hits.first.lrclibID, r.hits.first.artworkURL), ('Pyramids', 5, 'https://x.test/600x600bb.jpg'));
+    calls.clear();
+    await s(null).search('pyramid frank');
+    expect(calls.where((c) => c.startsWith('itunes')), isNotEmpty);
+    calls.clear();
+    await s('tok', status: 401).search('pyramids frank ocean');
+    expect(calls.where((c) => c.startsWith('itunes')), isNotEmpty, reason: 'Apple Music failed');
+  });
+
+  test('the song named by the words typed comes before covers; "- Topic" uploads are the same artist', () async {
+    final r = await search([
+      lr(1, 'Pyramids', 'Frank Ocean - Topic', 593),
+      lr(2, 'Pyramids', 'Frank Ocean', 593),
+    ], [
+      {...it('Pyramids', 'Vitamin String Quartet', 201000), 'collectionName': 'VSQ Performs Frank Ocean'},
+    ]).search('pyramids frank');
+    expect([for (final h in r.hits) h.artist], ['Frank Ocean', 'Vitamin String Quartet']);
+    // One word for both the title and an artist's name is not naming the song.
+    expect(SongSearch.namedBy('yellow', const SongHit(title: 'YELLOW', artist: 'Yellow Generation')), isFalse);
+    expect(SongSearch.namedBy('yellow coldplay', const SongHit(title: 'Yellow', artist: 'Coldplay')), isTrue);
+  });
+
+  test('time-tagged uploads win over plain ones; a plain-only song says so', () async {
+    final r = await search([
+      lr(1, 'Yellow', 'Coldplay', 270, synced: false),
+      lr(2, 'Yellow', 'Coldplay', 276),
+      lr(3, 'Clocks', 'Coldplay', 307, synced: false),
+    ], [it('Yellow', 'Coldplay', 270000), it('Clocks', 'Coldplay', 307000)]).search('Coldplay');
+    final byTitle = {for (final h in r.hits) h.title: h};
+    expect((byTitle['Yellow']!.lrclibID, byTitle['Yellow']!.synced), (2, true));
+    expect((byTitle['Clocks']!.lrclibID, byTitle['Clocks']!.synced), (3, false));
+  });
+
+  test('the same title and length is the same song when the artist is in another script (더콰이엇 / The Quiett)', () async {
+    final r = await search([
+      lr(7, '한강 gang megamix', 'The Quiett', 399),
+      lr(8, '한강 gang megamix', 'The Quiett', 399, synced: false),
+    ], [it('한강 gang (Megamix) [feat. 장석훈, 창모]', '더콰이엇', 398000)]).search('한강');
+    expect([for (final h in r.hits) (h.artist, h.lrclibID, h.synced)], [('더콰이엇', 7, true)]);
+    // Two Latin names that differ stay two songs, however close their lengths.
+    expect(SongSearch.sameByLength(const SongHit(title: 'Yellow', artist: 'Katherine Ho', duration: 249), const SongHit(title: 'YELLOW', artist: 'Yellow Generation', duration: 248)),
+        isFalse);
+  });
+
   test('one service down still gives the other; both down is a failure', () async {
     expect((await search([], [it('Yellow', 'Coldplay', 1000)], lrclibStatus: 500).search('Yellow')).hits, hasLength(1));
     expect((await search([], [], lrclibStatus: 500, itunesStatus: 500).search('Yellow')).failed, isTrue);
@@ -149,7 +215,7 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));
-    expect(find.text('가사 있음'), findsOneWidget);
+    expect(find.text('싱크 가사'), findsOneWidget);
     expect(find.text('직접 입력하기'), findsOneWidget);
     final top = t.getTopLeft(find.text('Yellow')).dy, below = t.getTopLeft(find.text('Yellow (Live)')).dy;
     expect(top, lessThan(below));

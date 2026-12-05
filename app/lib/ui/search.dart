@@ -107,7 +107,7 @@ class _SearchViewState extends State<SearchView> {
     FocusScope.of(context).unfocus();
     model.push(AddRoute(AddSongDraft.forTrack(h.trackKey)
       ..coverURL = h.artworkURL
-      ..setLyricsPage(h.lyricsPage)));
+      ..setLyricsPage(h.lyricsPage, synced: h.synced)));
   }
 
   /// "직접 입력하기": empty, or the known track's names.
@@ -317,20 +317,21 @@ class _SearchViewState extends State<SearchView> {
                 ],
               ),
             ),
+            // Time-tagged lyrics in the theme colour, plain lyrics in grey.
             if (owned || h.lrclibID != null) ...[
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: owned ? t.surface : t.brand.withValues(alpha: 0.18),
+                  color: !owned && h.synced ? t.brand.withValues(alpha: 0.18) : t.surface,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  owned ? tr('추가됨') : tr('가사 있음'),
+                  owned ? tr('추가됨') : (h.synced ? tr('싱크 가사') : tr('가사 있음')),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: owned ? t.textTertiary : t.brandInk,
+                    color: !owned && h.synced ? t.brandInk : t.textTertiary,
                   ),
                 ),
               ),

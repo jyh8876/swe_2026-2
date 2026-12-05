@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -165,5 +166,11 @@ void main() {
     }));
     expect(await art.find('Yellow - Remastered 2021', 'Coldplay, Someone'), 'https://a/y/600x600bb.jpg');
     expect(asked?.queryParameters['term'], 'Coldplay Yellow');
+  });
+
+  test('cover search: no song with that title, no cover (not the first album found)', () async {
+    final art = WebArtwork(client: MockClient((r) async => http.Response.bytes(
+        utf8.encode('{"results":[{"trackName":"고등래퍼 3 Final","artworkUrl100":"https://a/x/100x100bb.jpg"}]}'), 200)));
+    expect(await art.find('한강 gang megamix', 'The Quiett'), isNull);
   });
 }
