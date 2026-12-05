@@ -8,9 +8,9 @@ import '../app/i18n.dart';
 import '../app/spotify_library.dart';
 import '../app/theme.dart';
 import '../core/lyrics.dart';
+import '../core/models.dart';
 import '../core/playback.dart';
 import 'components.dart';
-import 'lyrics_browser.dart';
 import 'covers.dart';
 
 /// Spotify album art from the network, with a generated cover while loading or on failure.
@@ -646,30 +646,12 @@ class _SpotifyTracksViewState extends State<SpotifyTracksView> {
     );
   }
 
-  /// No lyrics lookup: Spotify's names and art fill the add screen, and the web search for the
-  /// LRC opens so the lyrics can be copied and pasted there.
-  Future<void> _select(SpotifyTrack track) async {
-    final model = context.readModel;
-    final existing = model.collection.existingSong(track.trackKey);
-    if (existing != null) {
-      model.push(PlayerRoute(existing.id));
-      return;
-    }
-    final draft = AddSongDraft()
-      ..title = track.title
-      ..artist = TrackNormalizer.primaryArtist(track.artist)
-      ..album = track.album
-      ..duration = track.duration
-      ..coverURL = track.imageUrl
-      ..spotifyTrackID = widget.list.appleMusic ? null : track.id;
-    draft.lyrics =
-        (await openLyricsBrowser(
-          context,
-          title: draft.title,
-          artist: draft.artist,
-        ))?.trim() ??
-        '';
-    if (!mounted) return;
-    model.push(AddRoute(draft));
-  }
+  /// As a recommended song: the song search with this track's title and artist, so the result
+  /// with its LRCLIB page (가사 있음) is one tap away. A song in the collection opens its lyrics.
+  void _select(SpotifyTrack track) => context.readModel.openAdd(TrackKey(
+        title: track.title,
+        artist: TrackNormalizer.primaryArtist(track.artist),
+        album: track.album,
+        duration: track.duration,
+      ));
 }

@@ -222,7 +222,8 @@ async function report(event, now) {
  * each from SSM when set. A notice that fails is only logged; the report is stored already.
  */
 async function notify(r) {
-  const post = async (param, body) => {
+  // Apps Script can take several seconds to wake up; the function itself may run 10 s.
+  const post = async (param, body, ms) => {
     if (!param) return;
     const value = await secret(param);
     if (!value) return;
@@ -231,13 +232,13 @@ async function notify(r) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(key ? { secret: key, ...body } : body),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(ms),
       redirect: 'follow',
     });
     if (!res.ok) throw new Error(`${param}: HTTP ${res.status}`);
   };
   const { pk, sk, ...row } = r;
-  const results = await Promise.allSettled([post(env.DISCORD_WEBHOOK_PARAM, discordMessage(r)), post(env.SHEET_WEBHOOK_PARAM, row)]);
+  const results = await Promise.allSettled([post(env.DISCORD_WEBHOOK_PARAM, discordMessage(r), 3000), post(env.SHEET_WEBHOOK_PARAM, row, 8000)]);
   for (const x of results) if (x.status === 'rejected') console.error('notify', x.reason?.name, x.reason?.message);
 }
 
