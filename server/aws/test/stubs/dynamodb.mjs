@@ -67,7 +67,9 @@ function applyUpdate(input) {
     const [lhs, rhs] = part.split(' = ').map((x) => x.trim());
     const attr = names[lhs] ?? lhs;
     let m;
-    if ((m = /^if_not_exists\(([#\w]+), (:\w+)\)$/.exec(rhs))) { if (item[attr] === undefined) item[attr] = values[m[2]]; }
+    if ((m = /^if_not_exists\(([#\w]+), (:\w+)\) \+ (:\w+)$/.exec(rhs))) {
+      item[attr] = { N: `${(val(item[names[m[1]] ?? m[1]]) ?? val(values[m[2]])) + val(values[m[3]])}` };
+    } else if ((m = /^if_not_exists\(([#\w]+), (:\w+)\)$/.exec(rhs))) { if (item[attr] === undefined) item[attr] = values[m[2]]; }
     else if ((m = /^([#\w]+) \+ (:\w+)$/.exec(rhs))) item[attr] = { N: `${(val(item[names[m[1]] ?? m[1]]) ?? 0) + val(values[m[2]])}` };
     else item[attr] = values[rhs];
   }

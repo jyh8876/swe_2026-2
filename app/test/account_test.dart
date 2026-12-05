@@ -143,25 +143,44 @@ void main() {
       model.setConquered(id, true);
       model.passQuizLevel(id, 1, score: 90);
       model.editSong(id, title: 'Day Off (Live)', artist: 'Band');
-      await model.reportTranslation(id, reason: ReportReason.offensive, lineIndex: 0, comment: 'too strong');
+      await model.reportTranslation(id, reason: ReportReason.offensive, comment: 'too strong');
       await pumpEventQueue();
       expect(sent.skip(2).map((r) => '${r.method} ${r.url.path}'),
           containsAll(['PUT /v1/conquered/$id', 'PUT /v1/quiz/$id/1', 'PUT /v1/songs/$id', 'POST /v1/reports']));
       expect(sent.skip(1).every((r) => r.headers['authorization'] == 'Bearer sess'), isTrue);
-      expect(sent.any((r) => r.body.contains('secret lyric')), isFalse);
+      expect(sent.any((r) => r.body.contains('secret lyric')), isFalse, reason: 'no lyrics without lines picked');
       final report = jsonDecode(sent.firstWhere((r) => r.url.path == '/v1/reports').body) as Map;
-      expect([report['reason'], report['lineIndex'], report['title']], ['offensive', 0, 'Day Off (Live)']);
+      expect([report['kind'], report['reason'], report['title'], report['lines']], ['translation', 'offensive', 'Day Off (Live)', null]);
+      expect(model.wasReported(id), isTrue);
+      // Lines picked: their text goes along, as the one exception.
+      sent.clear();
+      await model.reportTranslation(id, reason: ReportReason.wrong, lines: [0, 0]);
+      final withLines = jsonDecode(sent.single.body) as Map;
+      expect(withLines['lines'], [
+        {'index': 0, 'original': 'secret lyric line', 'translation': null},
+      ]);
       expect(model.wasReported(id, 0), isTrue);
     });
 
-    test('a report needs the server and a sign-in', () async {
-      final id = model.addSong(AddSongDraft()
+    test('reports need the server, not a sign-in: anonymous ones carry the install id', () async {
+      final draft = AddSongDraft()
         ..title = 'T'
         ..artist = 'A'
-        ..lyrics = 'x');
+        ..duration = 200
+        ..sourceProvider = 'lrclib:42'
+        ..lyrics = 'x';
+      final id = model.addSong(draft);
       await expectLater(model.reportTranslation(id, reason: ReportReason.wrong), throwsA(isA<AccountApiException>().having((e) => e.message, 'm', 'not configured')));
       model.accountApi = AccountApi(base: 'https://api.example.com', client: server());
-      await expectLater(model.reportTranslation(id, reason: ReportReason.wrong), throwsA(isA<AccountApiException>().having((e) => e.status, 's', 401)));
+      await model.reportTranslation(id, reason: ReportReason.wrong);
+      await model.reportLyrics(id, reason: LyricsReportReason.wrongSong, comment: 'another song');
+      await model.sendFeedback(kind: FeedbackKind.idea, message: ' 좋아요 ', email: 'a@b.co');
+      expect(sent.every((r) => r.headers['authorization'] == null && (r.headers['x-vinylo-device'] ?? '').isNotEmpty), isTrue);
+      expect(sent.map((r) => r.headers['x-vinylo-device']).toSet(), hasLength(1), reason: 'one install id');
+      final lyrics = jsonDecode(sent[1].body) as Map;
+      expect([lyrics['kind'], lyrics['reason'], lyrics['lrclibId'], lyrics['duration'], lyrics['source']], ['lyrics', 'wrong_song', 42, 200, 'lrclib']);
+      final feedback = jsonDecode(sent[2].body) as Map;
+      expect([feedback['kind'], feedback['category'], feedback['message'], feedback['email'], feedback['appVersion']], ['feedback', 'idea', '좋아요', 'a@b.co', appVersion]);
     });
 
     test('a server failure leaves the app signed out', () async {

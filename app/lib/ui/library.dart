@@ -1145,7 +1145,7 @@ Future<void> showSongMenu(BuildContext context, Song song) async {
     SheetAction(tr('현재 엔진으로 다시 번역'), 'retranslate', icon: Icons.translate),
     SheetAction(tr('싱크 맞추기'), 'timing', icon: Icons.av_timer, enabled: hasLines),
     SheetAction(tr('이 노래 퀴즈 풀기'), 'quiz', icon: Icons.quiz_outlined, enabled: hasLines),
-    SheetAction(tr('AI 번역 신고하기'), 'report', icon: Icons.flag_outlined),
+    SheetAction(tr('신고하기'), 'report', icon: Icons.flag_outlined),
     SheetAction(tr('노래 삭제'), 'delete', icon: Icons.delete_outline, destructive: true),
   ]);
   if (!context.mounted) return;
@@ -1155,7 +1155,7 @@ Future<void> showSongMenu(BuildContext context, Song song) async {
     case 'cover':
       await showCoverPicker(context, song);
     case 'report':
-      await showReportTranslation(context, song.id);
+      await showReport(context, song.id);
     case 'timing':
       model.push(PlayerRoute(song.id, openTiming: true));
     case 'quiz':

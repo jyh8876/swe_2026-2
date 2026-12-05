@@ -83,6 +83,20 @@ class AccountSession {
 /// Why a user reports an AI translation (server: REPORT_REASONS).
 enum ReportReason { wrong, awkward, offensive, reading, other }
 
+/// Why a user reports the lyrics a song was added with (server: LYRICS_REASONS).
+enum LyricsReportReason {
+  wrongSong('wrong_song'),
+  sync('sync'),
+  missing('missing'),
+  other('other');
+
+  final String id;
+  const LyricsReportReason(this.id);
+}
+
+/// What feedback is about (server: FEEDBACK_KINDS).
+enum FeedbackKind { bug, idea, other }
+
 /// The Vinylo server (server/aws). It keeps users, song metadata, quiz scores, conquered songs,
 /// coins and purchases; never lyrics, translations or quiz questions.
 ///   --dart-define=VINYLO_API_URL=https://…lambda-url….on.aws
@@ -164,6 +178,29 @@ class AccountApi {
   Future<void> setConquered(String token, String songID, DateTime? at) => at == null
       ? _send('DELETE', '/v1/conquered/${Uri.encodeComponent(songID)}', token)
       : _send('PUT', '/v1/conquered/${Uri.encodeComponent(songID)}', token, {'conqueredAt': at.toUtc().toIso8601String()});
+
+  /// A report or feedback (POST /v1/reports): with the session when signed in, else anonymously
+  /// with the app's install id, which the server only uses to limit how many come in a day.
+  Future<void> sendReport(Map<String, Object?> body, {String? token, required String device}) async {
+    final req = http.Request('POST', Uri.parse('$base/v1/reports'))
+      ..headers['content-type'] = 'application/json'
+      ..headers['x-vinylo-device'] = device;
+    if (token != null) req.headers['authorization'] = 'Bearer $token';
+    req.body = jsonEncode(body);
+    final http.Response r;
+    try {
+      r = await http.Response.fromStream(await _client.send(req).timeout(const Duration(seconds: 20)));
+    } catch (_) {
+      throw const AccountApiException('network');
+    }
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      String message = 'server';
+      try {
+        message = '${(jsonDecode(r.body) as Map)['error'] ?? message}';
+      } catch (_) {}
+      throw AccountApiException(message, r.statusCode);
+    }
+  }
 
   /// Reports an AI translation: which song and line, why, and which engine made it. The lyric
   /// line and its translation stay on the phone.

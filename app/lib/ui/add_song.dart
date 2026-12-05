@@ -152,6 +152,9 @@ class _AddSongViewState extends State<AddSongView> {
         page: widget.draft.lyricsPageFor(_title.text, _artist.text),
         plainOnly: !widget.draft.lyricsSynced);
     if (!mounted || lyrics == null || lyrics.trim().isEmpty) return;
+    // Where the lyrics came from, for a lyrics report: the LRCLIB upload, or the web.
+    final page = widget.draft.lyricsPageFor(_title.text, _artist.text);
+    widget.draft.sourceProvider = page != null && page.host == 'lrclib.net' ? 'lrclib:${page.pathSegments.last}' : 'web';
     setState(() => _lyrics.text = lyrics.trim());
   }
 }

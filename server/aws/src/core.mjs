@@ -295,29 +295,109 @@ export function profileInput(body) {
 
 export const REPORT_REASONS = ['wrong', 'awkward', 'offensive', 'reading', 'other'];
 /** AI translation report: which song and line, what is wrong, which engine. No lyric text. */
+/** Lyrics import reports: another song's lyrics, time tags off, lines missing. */
+export const LYRICS_REASONS = ['wrong_song', 'sync', 'missing', 'other'];
+export const FEEDBACK_KINDS = ['bug', 'idea', 'other'];
+
+/** At most this many lines (original and translation) travel with a translation report. */
+export const REPORT_LINES = 3;
+
+/**
+ * A report, by kind:
+ * - translation (default): reason, lineIndex or up to [REPORT_LINES] `lines` {index, original,
+ *   translation}: the only lyric text the server ever keeps, for reviewing the translation, and
+ *   only for a year.
+ * - lyrics: reason, the song's names and length, and which LRCLIB upload the lyrics came from.
+ * - feedback: kind (bug/idea/other), message, optional email for a reply.
+ * Anything else that looks like lyrics is refused.
+ */
 export function reportInput(body) {
-  const reason = body.reason;
-  if (!REPORT_REASONS.includes(reason)) throw new InputError(`reason must be one of ${REPORT_REASONS.join(', ')}`);
-  let lineIndex = null;
-  if (body.lineIndex != null) {
-    lineIndex = Number(body.lineIndex);
-    if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex > 5000) throw new InputError('bad lineIndex');
-  }
-  for (const k of ['lyrics', 'line', 'original', 'text']) {
+  for (const k of ['lyrics', 'text', 'original']) {
     if (k in body) throw new InputError(`${k} is not stored on the server`);
   }
-  return {
-    reason,
-    lineIndex,
+  const kind = body.kind ?? 'translation';
+  const common = {
+    kind,
+    comment: str(body.comment, 500, 'comment'),
+    appVersion: str(body.appVersion, 30, 'appVersion'),
+    platform: str(body.platform, 10, 'platform'),
+  };
+  if (kind === 'feedback') {
+    if (!FEEDBACK_KINDS.includes(body.category)) throw new InputError(`category must be one of ${FEEDBACK_KINDS.join(', ')}`);
+    const email = str(body.email, 200, 'email');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new InputError('bad email');
+    return { ...common, category: body.category, message: str(body.message, 2000, 'message', { required: true }), email };
+  }
+  const song = {
     title: str(body.title, 300, 'title', { required: true }),
     artist: str(body.artist, 300, 'artist', { required: true }),
-    comment: str(body.comment, 500, 'comment'),
+  };
+  if (kind === 'lyrics') {
+    if (!LYRICS_REASONS.includes(body.reason)) throw new InputError(`reason must be one of ${LYRICS_REASONS.join(', ')}`);
+    const lrclibId = body.lrclibId == null ? null : Number(body.lrclibId);
+    if (lrclibId != null && (!Number.isInteger(lrclibId) || lrclibId < 0)) throw new InputError('bad lrclibId');
+    const duration = body.duration == null ? null : Number(body.duration);
+    if (duration != null && !(duration >= 0 && duration < 7200)) throw new InputError('bad duration');
+    return { ...common, ...song, reason: body.reason, lrclibId, duration, source: str(body.source, 40, 'source') };
+  }
+  if (kind !== 'translation') throw new InputError('kind must be translation, lyrics or feedback');
+  if (!REPORT_REASONS.includes(body.reason)) throw new InputError(`reason must be one of ${REPORT_REASONS.join(', ')}`);
+  const index = (v) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 5000) throw new InputError('bad lineIndex');
+    return n;
+  };
+  const lineIndex = body.lineIndex == null ? null : index(body.lineIndex);
+  let lines = null;
+  if (body.lines != null) {
+    if (!Array.isArray(body.lines) || body.lines.length > REPORT_LINES) throw new InputError(`lines: at most ${REPORT_LINES}`);
+    lines = body.lines.map((l) => ({
+      index: index(l?.index),
+      original: str(l?.original, 300, 'lines.original', { required: true }),
+      translation: str(l?.translation, 300, 'lines.translation'),
+    }));
+  }
+  return {
+    ...common,
+    ...song,
+    reason: body.reason,
+    lineIndex: lineIndex ?? lines?.[0]?.index ?? null,
+    // Kept as text: the table stores plain values.
+    lines: lines?.length ? JSON.stringify(lines) : null,
     engine: str(body.engine, 40, 'engine', { required: true }),
     model: str(body.model, 120, 'model'),
     promptVersion: str(body.promptVersion, 10, 'promptVersion'),
     targetLanguage: str(body.targetLanguage, 10, 'targetLanguage'),
-    appVersion: str(body.appVersion, 30, 'appVersion'),
   };
+}
+
+/** Reports a phone (account or address) may send in a day. */
+export const REPORTS_PER_DAY = 30;
+
+/** The Discord message for [r] (stored report with its id), under Discord's limits. */
+export function discordMessage(r) {
+  const cut = (s, n) => (s == null ? '' : `${s}`.length > n ? `${`${s}`.slice(0, n - 1)}…` : `${s}`);
+  const title = r.kind === 'feedback' ? `💬 피드백 · ${r.category}` : r.kind === 'lyrics' ? `🎵 가사 불러오기 · ${r.reason}` : `🌐 AI 번역 · ${r.reason}`;
+  const fields = [];
+  const add = (name, value) => value != null && value !== '' && fields.push({ name, value: cut(value, 1000), inline: false });
+  if (r.kind !== 'feedback') add('노래', `${r.title} — ${r.artist}`);
+  if (r.kind === 'translation') {
+    add('엔진', [r.engine, r.model, r.targetLanguage].filter(Boolean).join(' · '));
+    const lines = r.lines ? JSON.parse(r.lines) : [];
+    for (const l of lines) add(`${l.index + 1}번째 줄`, `${l.original}${l.translation ? `\n→ ${l.translation}` : ''}`);
+    if (!lines.length) add('줄', r.lineIndex == null ? '노래 전체' : `${r.lineIndex + 1}번째 줄`);
+  }
+  if (r.kind === 'lyrics') {
+    add('LRCLIB', r.lrclibId == null ? r.source ?? '직접 입력' : `https://lrclib.net/tracks/${r.lrclibId}`);
+    add('길이', r.duration == null ? null : `${Math.round(r.duration)}초`);
+  }
+  if (r.kind === 'feedback') {
+    add('내용', r.message);
+    add('답장 메일', r.email);
+  }
+  add('의견', r.comment);
+  add('앱', [r.appVersion, r.platform, r.userId?.startsWith('anon#') ? '로그인 안 함' : '로그인함'].filter(Boolean).join(' · '));
+  return { embeds: [{ title: cut(title, 250), fields: fields.slice(0, 20), footer: { text: `id ${r.id}` }, timestamp: r.createdAt }] };
 }
 
 // ─────────────────────────── Coins ───────────────────────────

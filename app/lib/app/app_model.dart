@@ -1021,33 +1021,90 @@ class AppModel extends ChangeNotifier {
     if (prefs.getBool(_syncPendingKey) == true) unawaited(syncToServer());
   }
 
-  /// Reports an AI translation of [songID] (one line when [lineIndex] is given). Only the song's
-  /// title and artist, the line number, the reason and the engine are sent; the lyric line and
-  /// its translation stay on the phone. Throws [AccountApiException] when it cannot be sent.
-  Future<void> reportTranslation(String songID, {required ReportReason reason, int? lineIndex, String? comment}) async {
+  /// At most this many lines go with a translation report (server: REPORT_LINES).
+  static const reportLines = 3;
+
+  /// This install's random id: anonymous reports carry it so the server can limit them per phone.
+  String get _installID => prefs.getString(_installKey) ?? () {
+        final id = newUUID();
+        prefs.setString(_installKey, id);
+        return id;
+      }();
+  static const _installKey = 'install.id.v1';
+
+  String get _platform => isIOS ? 'ios' : 'android';
+
+  Future<void> _report(Map<String, Object?> body) async {
+    if (!accountApi.isConfigured) throw const AccountApiException('not configured');
+    String? cut(String? s, int n) => s == null || s.trim().isEmpty ? null : (s.trim().length <= n ? s.trim() : s.trim().substring(0, n));
+    if (body['comment'] is String) body['comment'] = cut(body['comment'] as String, 500);
+    await accountApi.sendReport({...body, 'appVersion': appVersion, 'platform': _platform}..removeWhere((_, v) => v == null),
+        token: _serverToken, device: _installID);
+  }
+
+  /// Reports an AI translation of [songID], signed in or not. With [lines] (up to [reportLines]),
+  /// those lines' original and translation go along, as an exception for reviewing the
+  /// translation; without, only the song's names, the reason and the engine. Throws
+  /// [AccountApiException] when it cannot be sent.
+  Future<void> reportTranslation(String songID, {required ReportReason reason, List<int> lines = const [], String? comment}) async {
     final song = collection.song(songID);
     if (song == null) return;
-    final token = _serverToken;
-    if (!accountApi.isConfigured) throw const AccountApiException('not configured');
-    if (token == null) throw const AccountApiException('sign in', 401);
     final target = targetFor(songID).code;
-    final t = lineIndex == null ? null : collection.translation(songID, lineIndex, target);
-    final engineID = t?.engineID ??
+    final picked = (lines.toSet().toList()..sort()).take(reportLines).toList();
+    final first = picked.isEmpty ? null : collection.translation(songID, picked.first, target);
+    final engineID = first?.engineID ??
         collection.translations.where((x) => x.songID == songID && x.targetLanguage == target).map((x) => x.engineID).firstOrNull ??
         currentEngine().id;
-    await accountApi.report(token,
-        reason: reason,
-        title: song.title,
-        artist: song.artist,
-        lineIndex: lineIndex,
-        comment: comment == null || comment.length <= 500 ? comment : comment.substring(0, 500),
-        engine: engineID.split('@').first.split(':').first,
-        model: engineID,
-        promptVersion: t?.promptVersion ?? Prompts.version,
-        targetLanguage: target);
-    _reported.add('$songID#${lineIndex ?? '*'}');
+    final text = {for (final l in collection.linesFor(songID)) l.index: l.text};
+    String? cut(String? s) => s == null ? null : (s.length <= 300 ? s : s.substring(0, 300));
+    await _report({
+      'kind': 'translation',
+      'reason': reason.name,
+      'title': song.title,
+      'artist': song.artist,
+      if (picked.isNotEmpty)
+        'lines': [
+          for (final i in picked) {'index': i, 'original': cut(text[i] ?? ''), 'translation': cut(collection.translation(songID, i, target)?.text)},
+        ],
+      'comment': comment,
+      'engine': engineID.split('@').first.split(':').first,
+      'model': engineID,
+      'promptVersion': first?.promptVersion ?? Prompts.version,
+      'targetLanguage': target,
+    });
+    for (final i in picked.isEmpty ? [null] : picked) {
+      _reported.add('$songID#${i ?? '*'}');
+    }
     notifyListeners();
   }
+
+  /// Reports the lyrics [songID] was added with (another song's, time tags off, lines missing):
+  /// the song's names and length and where the lyrics came from (the LRCLIB upload), no lyrics.
+  Future<void> reportLyrics(String songID, {required LyricsReportReason reason, String? comment}) async {
+    final song = collection.song(songID);
+    if (song == null) return;
+    final lrclib = RegExp(r'^lrclib:(\d+)$').firstMatch(song.sourceProvider)?.group(1);
+    await _report({
+      'kind': 'lyrics',
+      'reason': reason.id,
+      'title': song.title,
+      'artist': song.artist,
+      'duration': song.duration,
+      'lrclibId': lrclib == null ? null : int.parse(lrclib),
+      'source': lrclib == null ? song.sourceProvider : 'lrclib',
+      'comment': comment,
+    });
+    _reported.add('$songID#lyrics');
+    notifyListeners();
+  }
+
+  /// My page → 피드백 보내기. [email] only when the user wants an answer.
+  Future<void> sendFeedback({required FeedbackKind kind, required String message, String? email}) => _report({
+        'kind': 'feedback',
+        'category': kind.name,
+        'message': message.trim().length <= 2000 ? message.trim() : message.trim().substring(0, 2000),
+        'email': email?.trim().isEmpty ?? true ? null : email!.trim(),
+      });
 
   final _reported = <String>{};
 
@@ -1789,6 +1846,9 @@ extension ModelContext on BuildContext {
 }
 
 /// Exposes kDebugMode-free platform name for copy that differs between Android and iOS.
+/// The app's version as people see it (pubspec.yaml's name), sent with reports.
+const appVersion = '0.18.7';
+
 bool get isIOS => defaultTargetPlatform == TargetPlatform.iOS;
 
 /// A seek or play/pause the music app has not confirmed yet.

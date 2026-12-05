@@ -118,6 +118,8 @@ export async function allItems(pk, prefix) {
 export async function deleteUser(userId) {
   const items = await allItems(userId);
   const keys = items.map((i) => [userId, i.sk]);
+  // The day counters of their reports, too.
+  for (const i of await allItems(`rate#${userId}`)) keys.push([`rate#${userId}`, i.sk]);
   for (const i of items) {
     if (i.sk.startsWith('report#')) keys.push(['reports', i.sk.slice('report#'.length)]);
     if (i.sk.startsWith('purchase#')) keys.push([`ptoken#${i.sk.slice('purchase#'.length)}`, 'owner']);
@@ -306,13 +308,33 @@ function unlimitedUpdate(userId, expiresAt) {
 
 // ── Reports ──
 
+/** Reports are kept a year (privacy policy): DynamoDB deletes them after [expiresAt] (TTL). */
+export const REPORT_DAYS = 365;
+
+/** Stores a report; a signed-in user's also gets a pointer, so deleting the account deletes it. */
 export async function putReport(userId, report, now) {
   const s = stamp(now);
-  await send(new TransactWriteItemsCommand({
-    TransactItems: [
-      { Put: { TableName: table(), Item: toItem({ pk: 'reports', sk: s, userId, ...report, createdAt: new Date(now).toISOString(), status: 'open' }) } },
-      { Put: { TableName: table(), Item: toItem({ pk: userId, sk: `report#${s}` }) } },
-    ],
-  }));
-  return s;
+  const expiresAt = Math.floor(now / 1000) + REPORT_DAYS * 24 * 3600;
+  const item = { pk: 'reports', sk: s, userId, ...report, createdAt: new Date(now).toISOString(), status: 'open', expiresAt };
+  const items = [{ Put: { TableName: table(), Item: toItem(item) } }];
+  if (!userId.startsWith('anon#')) items.push({ Put: { TableName: table(), Item: toItem({ pk: userId, sk: `report#${s}`, expiresAt }) } });
+  await send(new TransactWriteItemsCommand({ TransactItems: items }));
+  return { ...item, id: s };
+}
+
+/** Counts one report of [who] today; false when they are at [limit]. The counter goes in two days. */
+export async function countReport(who, day, limit, now) {
+  try {
+    await send(new UpdateItemCommand({
+      TableName: table(), Key: key(`rate#${who}`, day),
+      UpdateExpression: 'SET #n = if_not_exists(#n, :zero) + :one, #exp = :exp',
+      ConditionExpression: 'attribute_not_exists(#n) OR #n < :limit',
+      ExpressionAttributeNames: { '#n': 'n', '#exp': 'expiresAt' },
+      ExpressionAttributeValues: { ':zero': toAttr(0), ':one': toAttr(1), ':limit': toAttr(limit), ':exp': toAttr(Math.floor(now / 1000) + 2 * 24 * 3600) },
+    }));
+    return true;
+  } catch (e) {
+    if (e instanceof ConditionFailed) return false;
+    throw e;
+  }
 }

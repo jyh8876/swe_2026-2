@@ -194,6 +194,51 @@ test('AI translation reports keep song, line number and engine, never lyric text
   assert.equal(stored[0].reason.S, 'offensive');
 });
 
+test('reports and feedback: anyone may send; three kinds; up to 3 lines of text; a daily limit; Discord is told', async () => {
+  const { params } = await import('./stubs/ssm.mjs');
+  params.set('/vinylo/discord', 'https://discord.test/hook');
+  process.env.DISCORD_WEBHOOK_PARAM = '/vinylo/discord';
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (`${url}`.startsWith('https://discord.test')) {
+      sent.push(JSON.parse(init.body));
+      return new Response('', { status: 204 });
+    }
+    return realFetch(url, init);
+  };
+  const anon = (body, device = 'phone-1') => handler({
+    requestContext: { http: { method: 'POST', sourceIp: '1.2.3.4' } }, rawPath: '/v1/reports',
+    headers: { 'x-vinylo-device': device }, body: JSON.stringify(body),
+  }, {}, T0).then((r) => ({ status: r.statusCode, json: r.body ? JSON.parse(r.body) : null }));
+  try {
+    const translation = { kind: 'translation', reason: 'wrong', title: 'Yellow', artist: 'Coldplay', engine: 'gemini',
+      lines: [{ index: 3, original: 'Look at the stars', translation: '별을 봐' }] };
+    assert.equal((await anon(translation)).status, 200);
+    const lines = [0, 1, 2, 3].map((i) => ({ index: i, original: 'x' }));
+    assert.equal((await anon({ ...translation, lines })).status, 400, 'at most 3 lines');
+    assert.equal((await anon({ ...translation, lyrics: 'whole song' })).status, 400);
+    assert.equal((await anon({ kind: 'lyrics', reason: 'wrong_song', title: '한강', artist: '더콰이엇', lrclibId: 7, duration: 398 })).status, 200);
+    assert.equal((await anon({ kind: 'feedback', category: 'idea', message: '좋아요', email: 'a@b.co' })).status, 200);
+    assert.equal((await anon({ kind: 'feedback', category: 'idea', message: 'x', email: 'nope' })).status, 400);
+    const stored = [...table.values()].filter((i) => i.pk.S === 'reports' && i.userId.S.startsWith('anon#'));
+    assert.equal(stored.length, 3);
+    assert.ok(stored.every((i) => Number(i.expiresAt.N) > T0 / 1000 + 360 * 86400), 'kept a year');
+    assert.equal(JSON.parse(stored.find((i) => i.kind.S === 'translation').lines.S)[0].translation, '별을 봐');
+    assert.equal(sent.length, 3);
+    assert.match(JSON.stringify(sent[0]), /Look at the stars/);
+    // 30 a day per phone.
+    let last;
+    for (let i = 0; i < 30; i++) last = await anon({ kind: 'feedback', category: 'bug', message: `m${i}` }, 'phone-2');
+    assert.equal(last.status, 200);
+    assert.equal((await anon({ kind: 'feedback', category: 'bug', message: 'one more' }, 'phone-2')).status, 429);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.DISCORD_WEBHOOK_PARAM;
+    for (const [key, i] of [...table.entries()]) if (i.pk.S.startsWith('rate#anon') || i.userId?.S?.startsWith('anon#')) table.delete(key);
+  }
+});
+
 test('deleting an account removes every item, its reports and purchase tokens; Apple tokens are revoked', async () => {
   calls.length = 0;
   let r = await call('DELETE', '/v1/me', { tok: appleSession, body: { authorizationCode: 'code1' } });

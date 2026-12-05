@@ -6,10 +6,11 @@
 // Auth: "Authorization: Bearer <token>". POST /v1/me takes a Google ID token or an Apple identity
 // token and returns a Vinylo session token (30 days); every other /v1 call takes either.
 // Only the AWS SDK built into the Lambda Node.js runtime is used, so the zip is just this folder.
+import { createHash } from 'node:crypto';
 import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import {
   appleClientSecret, appleMusicToken, AuthError, checkId, COIN, coinDay, DAILY_COIN_CAP, googleServiceAssertion, InputError,
-  isSessionToken, JwksCache, productStatus, profileInput, quizInput, reportInput, revokeAppleTokens, sessionToken,
+  discordMessage, isSessionToken, JwksCache, productStatus, profileInput, quizInput, reportInput, REPORTS_PER_DAY, revokeAppleTokens, sessionToken,
   songInput, subscriptionStatus, TokenCache, tokenHash, tokenProvider, unlimitedActive, verifyIdToken, verifySession,
 } from './core.mjs';
 import * as db from './store.mjs';
@@ -196,6 +197,50 @@ async function signIn(event, now) {
   return reply(200, { user: publicProfile(profile, now), session });
 }
 
+// ── Reports and feedback ──
+
+/** Who sends a report: the account when signed in, else the app's install id or the address. */
+async function reporter(event, now) {
+  if (/^Bearer\s+/i.test(event.headers?.authorization ?? '')) return (await caller(event.headers, { now })).userId;
+  const device = `${event.headers?.['x-vinylo-device'] ?? ''}`.slice(0, 100);
+  const from = device || event.requestContext?.http?.sourceIp || 'unknown';
+  return `anon#${createHash('sha256').update(from).digest('hex').slice(0, 24)}`;
+}
+
+async function report(event, now) {
+  const input = reportInput(jsonBody(event));
+  const who = await reporter(event, now);
+  const day = coinDay(now, Number(env.COIN_DAY_OFFSET_MINUTES ?? 540));
+  if (!(await db.countReport(who, day, REPORTS_PER_DAY, now))) throw new HttpError(429, 'too many reports today');
+  const stored = await db.putReport(who, input, now);
+  await notify(stored);
+  return reply(200, { reported: true, id: stored.id });
+}
+
+/**
+ * Tells the team: the Discord channel's webhook, and a Google Sheet's Apps Script ("url|secret"),
+ * each from SSM when set. A notice that fails is only logged; the report is stored already.
+ */
+async function notify(r) {
+  const post = async (param, body) => {
+    if (!param) return;
+    const value = await secret(param);
+    if (!value) return;
+    const [url, key] = value.split('|');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(key ? { secret: key, ...body } : body),
+      signal: AbortSignal.timeout(3000),
+      redirect: 'follow',
+    });
+    if (!res.ok) throw new Error(`${param}: HTTP ${res.status}`);
+  };
+  const { pk, sk, ...row } = r;
+  const results = await Promise.allSettled([post(env.DISCORD_WEBHOOK_PARAM, discordMessage(r)), post(env.SHEET_WEBHOOK_PARAM, row)]);
+  for (const x of results) if (x.status === 'rejected') console.error('notify', x.reason?.name, x.reason?.message);
+}
+
 async function route(event, now) {
   const method = event.requestContext?.http?.method ?? 'GET';
   const path = (event.rawPath ?? '/').replace(/\/+$/, '') || '/';
@@ -209,6 +254,8 @@ async function route(event, now) {
   if (!path.startsWith('/v1/')) return reply(404, { error: 'not found' });
 
   if (path === '/v1/me' && method === 'POST') return signIn(event, now);
+  // Reports and feedback come from anyone, signed in or not.
+  if (path === '/v1/reports' && method === 'POST') return report(event, now);
 
   const who = await caller(event.headers, { now });
   const uid = who.userId;
@@ -334,12 +381,6 @@ async function route(event, now) {
     if (result === 'taken') throw new HttpError(409, 'purchase belongs to another account');
     const p = await db.getProfile(uid);
     return reply(200, { status: v.status, result, coinBalance: p.coinBalance, unlimitedUpload: unlimitedActive(p, now), unlimitedExpiresAt: p.unlimitedExpiresAt ?? null });
-  }
-
-  if (path === '/v1/reports' && method === 'POST') {
-    await needProfile();
-    const id = await db.putReport(uid, reportInput(jsonBody(event)), now);
-    return reply(200, { reported: true, id });
   }
 
   return reply(404, { error: 'not found' });

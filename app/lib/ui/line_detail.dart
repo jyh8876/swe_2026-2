@@ -136,7 +136,7 @@ class _LineDetailViewState extends State<LineDetailView> {
                     TextButton.icon(
                       onPressed: model.wasReported(widget.songID, widget.index)
                           ? null
-                          : () => showReportTranslation(context, widget.songID, lineIndex: widget.index),
+                          : () => showReport(context, widget.songID, lineIndex: widget.index),
                       style: TextButton.styleFrom(
                         foregroundColor: t.textTertiary,
                         padding: EdgeInsets.zero,

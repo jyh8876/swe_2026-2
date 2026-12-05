@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'music_service_picker.dart';
+import 'song_actions.dart';
 import '../app/account.dart';
 import '../app/app_model.dart';
 import '../app/i18n.dart';
@@ -507,9 +508,12 @@ class _SettingsViewState extends State<SettingsView> {
               ],
             ]),
           _section(null, [
+            _nav(tr('피드백 보내기'), () => showFeedback(context)),
+          ]),
+          _section(null, [
             _row(
               tr('버전'),
-              trailing: '0.18.7 (${Platform.isIOS ? 'iOS' : 'Android'})',
+              trailing: '$appVersion (${Platform.isIOS ? 'iOS' : 'Android'})',
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),

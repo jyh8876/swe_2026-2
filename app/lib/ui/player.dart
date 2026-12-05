@@ -688,7 +688,7 @@ class _PlayerViewState extends State<PlayerView> with TickerProviderStateMixin {
         SheetAction(tr('현재 엔진으로 다시 번역'), 'retranslate', icon: Icons.translate),
         SheetAction(tr('싱크 맞추기'), 'timing', icon: Icons.av_timer),
         SheetAction(tr('이 노래 퀴즈 풀기'), 'quiz', icon: Icons.quiz_outlined, enabled: lines.isNotEmpty),
-        SheetAction(tr('AI 번역 신고하기'), 'report', icon: Icons.flag_outlined),
+        SheetAction(tr('신고하기'), 'report', icon: Icons.flag_outlined),
         // Figma 248:1806: "노래 삭제" in red at the end of the player menu.
         SheetAction(tr('노래 삭제'), 'delete', icon: Icons.delete_outline, destructive: true),
       ],
@@ -700,7 +700,7 @@ class _PlayerViewState extends State<PlayerView> with TickerProviderStateMixin {
       case 'cover':
         await showCoverPicker(context, song);
       case 'report':
-        await showReportTranslation(context, id);
+        await showReport(context, id);
       case 'timing':
         await _timing(model, song, lines);
       case 'quiz':

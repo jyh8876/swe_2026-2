@@ -31,6 +31,11 @@ RCU="${RCU:-25}" WCU="${WCU:-25}"   # DynamoDB always-free limit
 PARAM="${PARAM:-/vinylo/musickit-p8}"
 SESSION_PARAM="${SESSION_PARAM:-/vinylo/session-secret}"
 PLAY_PARAM="${PLAY_PARAM:-/vinylo/play-service-account}"
+# Where reports and feedback are announced: a Discord webhook URL, and a Google Sheet's Apps
+# Script URL with its secret ("url|secret"). Set from files named in deploy.env
+# (DISCORD_WEBHOOK_FILE, SHEET_WEBHOOK_FILE); kept in SSM, never in the app or the repo.
+DISCORD_PARAM="${DISCORD_PARAM:-/vinylo/discord-webhook}"
+SHEET_PARAM="${SHEET_PARAM:-/vinylo/sheet-webhook}"
 PLAY_SA_JSON="${PLAY_SA_JSON:-}"
 PLAY_PACKAGE="${PLAY_PACKAGE:-com.vinylo.app}"
 COIN_PRODUCTS="${COIN_PRODUCTS:-}"
@@ -75,6 +80,14 @@ else
   PLAY_SA_PARAM=""  # purchases answer 503 until a service account is set
 fi
 
+for pair in "$DISCORD_PARAM:${DISCORD_WEBHOOK_FILE:-}" "$SHEET_PARAM:${SHEET_WEBHOOK_FILE:-}"; do
+  name="${pair%%:*}"; file="${pair#*:}"
+  if [ -n "$file" ]; then
+    echo "    notice -> SSM $name"
+    aws ssm put-parameter --name "$name" --type SecureString --tier Standard --overwrite --value "file://$file" >/dev/null
+  fi
+done
+
 echo "2/6 DynamoDB table $TABLE"
 if ! aws dynamodb describe-table --table-name "$TABLE" >/dev/null 2>&1; then
   aws dynamodb create-table --table-name "$TABLE" \
@@ -91,6 +104,9 @@ elif [ "$(aws dynamodb describe-table --table-name "$TABLE" \
     --provisioned-throughput ReadCapacityUnits=$RCU,WriteCapacityUnits=$WCU >/dev/null
   aws dynamodb wait table-exists --table-name "$TABLE"
 fi
+# Reports go after a year and report counters after two days (privacy policy): DynamoDB's TTL on
+# expiresAt. Turning it on again only fails, harmlessly.
+aws dynamodb update-time-to-live --table-name "$TABLE"   --time-to-live-specification Enabled=true,AttributeName=expiresAt >/dev/null 2>&1 || true
 
 echo "3/6 IAM role $NAME-role (logs, this table, these parameters only)"
 ROLE_ARN="arn:aws:iam::$ACCOUNT:role/$NAME-role"
@@ -108,7 +124,7 @@ aws iam put-role-policy --role-name "$NAME-role" --policy-name "$NAME-policy" --
     {\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\",\"dynamodb:DeleteItem\",\"dynamodb:Query\",\"dynamodb:BatchWriteItem\",\"dynamodb:ConditionCheckItem\"],
      \"Resource\":\"arn:aws:dynamodb:$REGION:$ACCOUNT:table/$TABLE\"},
     {\"Effect\":\"Allow\",\"Action\":\"ssm:GetParameter\",
-     \"Resource\":[\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$SIWA_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$SESSION_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$PLAY_PARAM\"]}]}"
+     \"Resource\":[\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$SIWA_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$SESSION_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$PLAY_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$DISCORD_PARAM\",\"arn:aws:ssm:$REGION:$ACCOUNT:parameter$SHEET_PARAM\"]}]}"
 # A new role takes a few seconds before Lambda can use it.
 [ "${NEW_ROLE:-0}" = 1 ] && sleep 12
 
@@ -119,7 +135,7 @@ aws logs put-retention-policy --log-group-name "/aws/lambda/$NAME" --retention-i
 echo "5/6 Lambda function $NAME"
 ZIP="$(mktemp -d)/function.zip"
 (cd src && zip -q -r "$ZIP" .)
-ENVJSON="{\"Variables\":{\"TEAM_ID\":\"$TEAM_ID\",\"MUSICKIT_KEY_ID\":\"$MUSICKIT_KEY_ID\",\"MUSICKIT_P8_PARAM\":\"$PARAM\",\"DATA_TABLE\":\"$TABLE\",\"GOOGLE_CLIENT_IDS\":\"$GOOGLE_CLIENT_IDS\",\"APPLE_CLIENT_IDS\":\"$APPLE_CLIENT_IDS\",\"SIWA_KEY_ID\":\"$SIWA_KEY_ID\",\"SIWA_P8_PARAM\":\"$SIWA_PARAM\",\"SESSION_SECRET_PARAM\":\"$SESSION_PARAM\",\"PLAY_SA_PARAM\":\"$PLAY_SA_PARAM\",\"PLAY_PACKAGE\":\"$PLAY_PACKAGE\",\"COIN_PRODUCTS\":\"$COIN_PRODUCTS\",\"UNLIMITED_PRODUCTS\":\"$UNLIMITED_PRODUCTS\",\"UNLIMITED_SUBSCRIPTIONS\":\"$UNLIMITED_SUBSCRIPTIONS\"}}"
+ENVJSON="{\"Variables\":{\"TEAM_ID\":\"$TEAM_ID\",\"MUSICKIT_KEY_ID\":\"$MUSICKIT_KEY_ID\",\"MUSICKIT_P8_PARAM\":\"$PARAM\",\"DATA_TABLE\":\"$TABLE\",\"GOOGLE_CLIENT_IDS\":\"$GOOGLE_CLIENT_IDS\",\"APPLE_CLIENT_IDS\":\"$APPLE_CLIENT_IDS\",\"SIWA_KEY_ID\":\"$SIWA_KEY_ID\",\"SIWA_P8_PARAM\":\"$SIWA_PARAM\",\"SESSION_SECRET_PARAM\":\"$SESSION_PARAM\",\"PLAY_SA_PARAM\":\"$PLAY_SA_PARAM\",\"PLAY_PACKAGE\":\"$PLAY_PACKAGE\",\"COIN_PRODUCTS\":\"$COIN_PRODUCTS\",\"UNLIMITED_PRODUCTS\":\"$UNLIMITED_PRODUCTS\",\"UNLIMITED_SUBSCRIPTIONS\":\"$UNLIMITED_SUBSCRIPTIONS\",\"DISCORD_WEBHOOK_PARAM\":\"$DISCORD_PARAM\",\"SHEET_WEBHOOK_PARAM\":\"$SHEET_PARAM\"}}"
 if aws lambda get-function --function-name "$NAME" >/dev/null 2>&1; then
   aws lambda update-function-code --function-name "$NAME" --zip-file "fileb://$ZIP" >/dev/null
   aws lambda wait function-updated --function-name "$NAME"
